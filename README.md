@@ -9,6 +9,11 @@ npm install
 npm start            # http://localhost:3000
 ```
 
+## Neu in 0.4
+- Hof-NPC **Resi (Hofköchin)**: läuft nach der Spieluhr über den Hof (für alle Spieler gleich), kocht um 6, 11 und 17:30 Uhr im Bauernhaus (Kaminrauch, Licht in der Küche, Tagesmenü über dem Haus) und schläft ab 21 Uhr
+- Resi hat zwei Kugeln (Bauch und Rücken), deren Radius exponentiell mit den Hektar des Hofes wächst: r = 0,12 m · 1,045^ha (max. 0,95 m)
+- Detailliertere Figuren: Gesicht, Haare, Kappe/Trachtenhut/Kopftuch, kariertes Hemd, Latzhose, Arme mit Händen, Stiefel, Arm-Animation; jeder Spieler hat ein eigenes Outfit
+
 ## Neu in 0.3
 - 25 Maschinen: Traktoren 75 V Schmalspur, 90, 145, 160 Forst, 185, 250, 310, 400 PS; 3-Schar-Pflug, Grubber
 - **Forst**: 6 Waldparzellen (~3.000 Fichten, Hofwald West gehört dem Hof). Fällen mit Motorsäge (zu Fuß, F) oder Harvester → Holzpolter → Forwarder oder Forsttraktor + Rückewagen (F laden) → Sägewerk Pichler (K). Bäume wachsen nach 20 Spieltagen nach

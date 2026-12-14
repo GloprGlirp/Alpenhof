@@ -219,17 +219,95 @@ export function trailer() {
 }
 
 // ---------------- Spielfigur ----------------
-export function farmer(color = 0x2a4f8a) {
+// Karierter Hemdstoff (Canvas)
+const shirtCache = new Map();
+function checkTex(c1, c2) {
+  const key = c1 + c2; if (shirtCache.has(key)) return shirtCache.get(key);
+  const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d');
+  x.fillStyle = c1; x.fillRect(0, 0, 32, 32); x.fillStyle = c2; x.globalAlpha = 0.55; x.fillRect(0, 12, 32, 8); x.fillRect(12, 0, 8, 32);
+  x.globalAlpha = 0.25; x.fillStyle = '#ffffff'; x.fillRect(0, 15, 32, 2); x.fillRect(15, 0, 2, 32);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 2); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter;
+  shirtCache.set(key, t); return t;
+}
+const rounded = (r, h, m, seg = 10) => { const o = new THREE.Mesh(new THREE.CapsuleGeometry(r, h, 4, seg), m); o.castShadow = true; return o; };
+
+// Detaillierte Spielfigur: Gesicht, Haare, Hut/Kappe, Latzhose, kariertes Hemd, Arme mit Händen, Stiefel
+export function farmer(opts = {}) {
+  if (typeof opts === 'number') opts = { overall: opts };
+  const { overall = 0x2a4f8a, shirt = ['#b8322a', '#5a1410'], skin = 0xe2b58f, hair = 0x5a3a22, hat = 'cap', hatColor = 0x2d5a27, apron = false, spheres = false } = opts;
   const g = new THREE.Group();
-  const cloth = mat(color, 0.85), skin = mat(0xe2b58f, 0.7);
+  const cloth = mat(overall, 0.85), skinM = mat(skin, 0.65), shirtM = new THREE.MeshStandardMaterial({ map: checkTex(...shirt), roughness: 0.9 });
+  const boot = mat(0x2a1d14, 0.7), hairM = mat(hair, 0.9), dark = mat(0x161616, 0.5);
+  // Beine mit Hüftgelenk
   const legs = [];
-  for (const s of [-1, 1]) { const leg = new THREE.Group(); leg.position.set(s * 0.12, 0.9, 0); box(0.15, 0.88, 0.18, cloth, 0, -0.45, 0, leg); box(0.16, 0.1, 0.28, M.black, 0, -0.86, 0.05, leg); g.add(leg); legs.push(leg); }
-  box(0.46, 0.62, 0.26, cloth, 0, 1.25, 0, g);
-  for (const s of [-1, 1]) box(0.11, 0.6, 0.13, cloth, s * 0.3, 1.25, 0, g);
-  box(0.24, 0.26, 0.24, skin, 0, 1.72, 0, g);
-  box(0.27, 0.08, 0.3, mat(0x2d5a27, 0.7), 0, 1.86, 0.03, g);
-  g.userData = { legs };
+  for (const s of [-1, 1]) {
+    const leg = new THREE.Group(); leg.position.set(s * 0.11, 0.92, 0); g.add(leg); legs.push(leg);
+    const thigh = rounded(0.085, 0.36, cloth); thigh.position.y = -0.24; leg.add(thigh);
+    const shin = rounded(0.075, 0.34, cloth); shin.position.y = -0.62; leg.add(shin);
+    const b = box(0.15, 0.16, 0.28, boot, 0, -0.85, 0.04, leg); void b;
+    box(0.16, 0.04, 0.3, mat(0x111111, 0.9), 0, -0.92, 0.04, leg);
+  }
+  // Rumpf: Hemd + Latzhose
+  const torso = new THREE.Group(); torso.position.y = 1.2; g.add(torso);
+  const chest = rounded(0.2, 0.32, shirtM, 12); chest.scale.set(1.1, 1, 0.68); torso.add(chest);
+  const bib = box(0.3, 0.28, 0.05, cloth, 0, -0.02, 0.13, torso);
+  box(0.42, 0.22, 0.29, cloth, 0, -0.26, 0, torso); // Hosenbund
+  for (const s of [-1, 1]) { const strap = box(0.05, 0.36, 0.02, cloth, s * 0.1, 0.16, 0.14, torso); strap.rotation.z = s * 0.12; box(0.035, 0.035, 0.02, mat(0xd8c070, 0.3, 0.8), s * 0.1, 0.08, 0.16, torso); }
+  box(0.1, 0.07, 0.02, cloth, 0, 0.02, 0.16, torso); // Brusttasche
+  void bib;
+  if (apron) { const ap = box(0.36, 0.55, 0.02, mat(0xf4f1ea, 0.9), 0, -0.18, 0.17, torso); void ap; box(0.44, 0.03, 0.31, mat(0xf4f1ea, 0.9), 0, -0.02, 0, torso); }
+  // Arme mit Schulter- und Ellbogengelenk, Hände
+  const arms = [];
+  for (const s of [-1, 1]) {
+    const arm = new THREE.Group(); arm.position.set(s * 0.27, 0.2, 0); torso.add(arm); arms.push(arm);
+    const upper = rounded(0.065, 0.24, shirtM); upper.position.y = -0.17; arm.add(upper);
+    const fore = new THREE.Group(); fore.position.y = -0.33; fore.rotation.x = -0.25; arm.add(fore);
+    const lower = rounded(0.058, 0.22, shirtM); lower.position.y = -0.14; fore.add(lower);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), skinM); hand.scale.set(0.9, 1.15, 0.8); hand.position.y = -0.31; hand.castShadow = true; fore.add(hand);
+    arm.userData.fore = fore;
+  }
+  // Kopf
+  const head = new THREE.Group(); head.position.y = 1.66; g.add(head);
+  const neck = cyl(0.06, 0.07, 0.1, skinM, 8, head); neck.position.y = -0.12;
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.13, 18, 14), skinM); skull.scale.set(0.95, 1.08, 1); skull.castShadow = true; head.add(skull);
+  for (const s of [-1, 1]) {
+    const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), mat(0xffffff, 0.3)); eyeW.position.set(s * 0.045, 0.02, 0.115); head.add(eyeW);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 5), dark); pupil.position.set(s * 0.045, 0.02, 0.133); head.add(pupil);
+    box(0.05, 0.012, 0.01, hairM, s * 0.047, 0.058, 0.122, head); // Augenbrauen
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), skinM); ear.scale.set(0.5, 1, 0.8); ear.position.set(s * 0.125, 0.0, 0); head.add(ear);
+  }
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.06, 6), skinM); nose.rotation.x = Math.PI / 2; nose.position.set(0, -0.01, 0.14); head.add(nose);
+  box(0.06, 0.012, 0.01, mat(0x9a4a3a, 0.6), 0, -0.06, 0.122, head); // Mund
+  const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.135, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), hairM); hairCap.position.y = 0.015; hairCap.rotation.x = -0.15; head.add(hairCap);
+  box(0.24, 0.1, 0.06, hairM, 0, -0.01, -0.11, head);
+  if (hat === 'cap') {
+    const crown = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), mat(hatColor, 0.8)); crown.position.y = 0.04; head.add(crown);
+    const brim = box(0.2, 0.02, 0.14, mat(hatColor, 0.8), 0, 0.05, 0.17, head); void brim;
+  } else if (hat === 'tracht') { // grüner Trachtenhut mit Feder
+    const brim = cyl(0.21, 0.21, 0.02, mat(0x2f4a2a, 0.85), 18, head); brim.position.y = 0.09;
+    const crown = cyl(0.11, 0.13, 0.14, mat(0x2f4a2a, 0.85), 16, head); crown.position.y = 0.16;
+    const band = cyl(0.132, 0.132, 0.03, mat(0x6b3a1e, 0.7), 16, head); band.position.y = 0.11;
+    const feather = box(0.02, 0.18, 0.04, mat(0xf0f0e8, 0.8), 0.1, 0.22, -0.04, head); feather.rotation.z = -0.4;
+  } else if (hat === 'scarf') { // Kopftuch
+    const sc = new THREE.Mesh(new THREE.SphereGeometry(0.142, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), mat(0xb8322a, 0.85)); sc.position.y = 0.02; sc.rotation.x = -0.25; head.add(sc);
+    const knot = box(0.08, 0.06, 0.06, mat(0xb8322a, 0.85), 0, -0.03, -0.14, head); void knot;
+  }
+  // Kugeln vorne (Bauch) und hinten (Rücken) – Größe wird von außen gesetzt
+  let sph = null;
+  if (spheres) {
+    const sm = new THREE.MeshStandardMaterial({ color: overall, roughness: 0.75 });
+    const front = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 18), sm), back = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 18), sm);
+    front.castShadow = back.castShadow = true; torso.add(front, back);
+    sph = { front, back };
+  }
+  g.userData = { legs, arms, head, torso, spheres: sph };
   return g;
+}
+// Kugelradius in Metern setzen (Bauch vorne, Rücken hinten)
+export function setSpheres(fig, r) {
+  const s = fig.userData.spheres; if (!s) return;
+  s.front.scale.setScalar(r); s.back.scale.setScalar(r);
+  s.front.position.set(0, -0.12, 0.08 + r * 0.92); s.back.position.set(0, -0.02, -0.08 - r * 0.92);
 }
 
 // ---------------- Gebäude ----------------

@@ -6,6 +6,7 @@ import {
   fieldAt, cellsUnderTool, fmtMoney, sampleRoad, forestAt, forestArea, vineAt, vineArea, vineCellsUnderTool,
 } from '/shared/config.js';
 import * as Mdl from './models.js';
+import { FarmNPC } from './npc.js';
 import { buildWorld, buildEnv, buildScenery, FieldView, ForestView, PileView, VineyardView, cows } from './world.js';
 
 const $ = (id) => document.getElementById(id);
@@ -55,7 +56,7 @@ function joinRoom(code) {
 // ---------------------------------------------------------------- Szene
 let renderer, scene, camera, sunLight, hemiLight;
 const fields = new Map(), vehicles = new Map(), others = new Map(), vineyards = new Map();
-let forest, piles, forestOwners = {};
+let forest, piles, npc, forestOwners = {};
 const me = { id: null, x: 0, z: 0, rot: 0, vid: null, obj: null, walk: 0 };
 const drive = { speed: 0, steer: 0, fuelEmpty: false };
 let econ = { hofMoney: 0, players: [], price: PRICES.wheatBase }, gameMin = 360, roomCode = '';
@@ -75,10 +76,10 @@ function startGame(res) {
   const w = buildWorld(scene); sunLight = w.sun; hemiLight = w.hemi; buildEnv(renderer, scene); buildScenery(scene);
   for (const f of FIELDS) fields.set(f.id, new FieldView(scene, f));
   for (const v of VINEYARDS) vineyards.set(v.id, new VineyardView(scene, v));
-  forest = new ForestView(scene); piles = new PileView(scene);
+  forest = new ForestView(scene); piles = new PileView(scene); npc = new FarmNPC(scene);
   applyState(res.state);
   me.x = res.spawn.x; me.z = res.spawn.z; me.rot = Math.PI;
-  me.obj = Mdl.farmer(0x2a4f8a); scene.add(me.obj);
+  me.obj = Mdl.farmer(playerLook(res.id)); scene.add(me.obj);
   addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
   setupInput();
   toast('Willkommen am Alpenhof! H = Hilfe. Raumcode zum Einladen: ' + roomCode);
@@ -138,7 +139,7 @@ sock.on('snap', (d) => {
   for (const p of d.players) {
     if (p.id === me.id) continue; seen.add(p.id);
     let o = others.get(p.id);
-    if (!o) { o = { obj: Mdl.farmer(0x8a3a2a), label: nameSprite(p.name), x: p.x, z: p.z, rot: p.rot, walk: 0 }; o.obj.add(o.label); scene.add(o.obj); others.set(p.id, o); }
+    if (!o) { o = { obj: Mdl.farmer(playerLook(p.id)), label: nameSprite(p.name), x: p.x, z: p.z, rot: p.rot, walk: 0 }; o.obj.add(o.label); scene.add(o.obj); others.set(p.id, o); }
     Object.assign(o, { tx: p.x, tz: p.z, trot: p.rot, vid: p.vid, name: p.name });
   }
   for (const [id, o] of others) if (!seen.has(id)) { scene.remove(o.obj); others.delete(id); }
@@ -166,6 +167,21 @@ sock.on('disconnect', () => toast('Verbindung verloren – Seite neu laden'));
 
 function toast(msg) { const d = el('div', msg); $('toasts').append(d); setTimeout(() => d.remove(), 4600); while ($('toasts').children.length > 5) $('toasts').firstChild.remove(); }
 
+// Jeder Spieler bekommt anhand seiner ID ein eigenes Outfit
+const OVERALLS = [0x2a4f8a, 0x3d5a2a, 0x6b3a1e, 0x4a4a52, 0x7a2a2a, 0x2a5a5a];
+const SHIRTS = [['#b8322a', '#5a1410'], ['#2a5a9a', '#10284a'], ['#3a7a3a', '#143814'], ['#c8a032', '#5a4410'], ['#7a3a8a', '#301438']];
+const HATS = ['cap', 'tracht', 'cap', 'none'];
+function playerLook(id) {
+  let h = 0; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return { overall: OVERALLS[h % OVERALLS.length], shirt: SHIRTS[(h >> 3) % SHIRTS.length], hat: HATS[(h >> 6) % HATS.length], hatColor: [0x2d5a27, 0x8a1c1c, 0x1f3f6b][(h >> 8) % 3], hair: [0x3a2414, 0x7a5a2a, 0x1a1a1a, 0xb08a4a][(h >> 10) % 4], skin: [0xe2b58f, 0xd09a74, 0xf0c8a8, 0xa8754f][(h >> 12) % 4] };
+}
+function hofHectares() {
+  let m2 = 0;
+  for (const f of FIELDS) if (fields.get(f.id)?.owner === 'hof') m2 += f.w * f.d;
+  for (const v of VINEYARDS) if (vineyards.get(v.id)?.owner === 'hof') m2 += vineArea(v);
+  for (const f of FORESTS) if (forestOwners[f.id]?.owner === 'hof') m2 += forestArea(f);
+  return m2 / 10000;
+}
 function nameSprite(name) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 64; const x = c.getContext('2d');
   x.fillStyle = 'rgba(0,0,0,0.5)'; x.fillRect(0, 8, 256, 48); x.fillStyle = '#fff'; x.font = 'bold 30px system-ui'; x.textAlign = 'center'; x.fillText(name, 128, 43);
@@ -376,8 +392,9 @@ function animateVehicles(dt) {
 }
 function animateFarmer(o, x, z, rot, walking, dt) {
   o.obj.position.set(x, 0, z); o.obj.rotation.y = rot;
-  const legs = o.obj.userData.legs, a = walking ? Math.sin(o.walk) * 0.6 : 0;
-  legs[0].rotation.x += (a - legs[0].rotation.x) * Math.min(1, dt * 12); legs[1].rotation.x += (-a - legs[1].rotation.x) * Math.min(1, dt * 12);
+  const { legs, arms } = o.obj.userData, a = walking ? Math.sin(o.walk) * 0.6 : 0, k = Math.min(1, dt * 12);
+  legs[0].rotation.x += (a - legs[0].rotation.x) * k; legs[1].rotation.x += (-a - legs[1].rotation.x) * k;
+  arms[0].rotation.x += (-a * 0.8 - arms[0].rotation.x) * k; arms[1].rotation.x += (a * 0.8 - arms[1].rotation.x) * k;
 }
 function updateSky() {
   const h = (gameMin / 60) % 24, el = Math.sin(((h - 6) / 12) * Math.PI); // >0 Tag
@@ -581,6 +598,7 @@ function loop(now) {
     const moving = Math.hypot(o.tx - o.x, o.tz - o.z) > 0.05; if (moving) o.walk += dt * 9;
     o.rot = lerpAng(o.rot, o.trot, Math.min(1, dt * 10)); o.obj.visible = !o.vid; animateFarmer(o, o.x, o.z, o.rot, moving, dt);
   }
+  npc.update(gameMin, hofHectares(), dt);
   for (const [i, c] of cows.entries()) c.userData.head.rotation.x = 0.35 + Math.sin(now / 900 + i) * 0.3;
   updateSky(); updateCamera(dt); updateHud(dt);
   for (const vv of vineyards.values()) { const vis = Math.hypot(camera.position.x - vv.def.x0, camera.position.z - vv.def.z0) < 600; vv.hedge.visible = vv.grapes.visible = vis; }
