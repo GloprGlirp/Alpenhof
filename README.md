@@ -9,6 +9,13 @@ npm install
 npm start            # http://localhost:3000
 ```
 
+## Neu in 0.3
+- 25 Maschinen: Traktoren 75 V Schmalspur, 90, 145, 160 Forst, 185, 250, 310, 400 PS; 3-Schar-Pflug, Grubber
+- **Forst**: 6 Waldparzellen (~3.000 Fichten, Hofwald West gehört dem Hof). Fällen mit Motorsäge (zu Fuß, F) oder Harvester → Holzpolter → Forwarder oder Forsttraktor + Rückewagen (F laden) → Sägewerk Pichler (K). Bäume wachsen nach 20 Spieltagen nach
+- **Weinbau**: 2 Weingärten mit Wachstumsstufen. Rebmulcher (nach der Lese) → Austrieb … Lesereif; Sprühgerät und Laubschneider je +15 % Ertrag; Traubenvollernter → Kipper → Weinkellerei (K)
+- Händler mit Kategorien, Grundstücke-Tab für Felder, Wald und Weingärten; Preise für Weizen, Trauben und Holz schwanken täglich
+- Bäume blockieren Fahrzeuge (durch den Wald nur auf Lücken/Rückegassen)
+
 ## Neu in 0.2
 - Größere Map (~2,3 × 2,3 km, 14 Felder, ~45 ha) mit weichen Spline-Straßen, Straßendorf mit Kirche, Kreuzung, Händler
 - `node tools/check-map.mjs` prüft, dass nichts auf Straßen steht und Felder sich nicht überlappen

@@ -7,6 +7,8 @@ import { initStore, loadRoom, saveRoom, listSavedRooms } from './store.js';
 import {
   FIELDS, VDEF, START_VEHICLES, START, PRICES, AGRO, ZONES, S, CELL, WORLD_BOUND, MAX_VEHICLES, DEALER_SLOTS,
   GROWTH_STEP_MIN, fieldCols, fieldRows, cellCenter,
+  DRIVABLE, MOUNTED, TOWED, TREES, FORESTS, VINEYARDS, VINE_READY, VINE_ROW, VINE_SEG, TREE_REGROW_MIN,
+  forestAt, forestArea, vineSegs, vineArea, vineCellCenter,
 } from '../shared/config.js';
 
 const PORT = process.env.PORT || 3000;
@@ -65,13 +67,21 @@ function freshRoomData(code, name, isPublic) {
     vehicles[v.id] = { id: v.id, type: v.type, owner: 'hof', x: v.x, z: v.z, rot: v.rot, fuel: def.fuelCap ?? 0, fill: v.fill ?? 0,
       grain: {}, attached: null, attachedTo: null, lowered: false };
   }
-  return { v: 2, code, name, public: isPublic, created: Date.now(), gameMin: 7 * 60 + 30, priceFactor: 1, hofMoney: START.hofMoney, players: {}, fields, vehicles };
+  return { v: 3, ...landInit(), code, name, public: isPublic, created: Date.now(), gameMin: 7 * 60 + 30, priceFactor: 1, hofMoney: START.hofMoney, players: {}, fields, vehicles };
 }
 
 // --- Raum --------------------------------------------------------------------
 const rooms = new Map();
+function landInit() {
+  const forests = {}; for (const f of FORESTS) forests[f.id] = { owner: f.owner };
+  const vineyards = {}; for (const v of VINEYARDS) vineyards[v.id] = { owner: v.owner, cells: String(v.init).repeat(v.rows * vineSegs(v)), bonus: '0'.repeat(v.rows * vineSegs(v)) };
+  return { forests, vineyards, felled: {}, piles: [] };
+}
+const sumOf = (m) => Object.values(m || {}).reduce((a, b) => a + b, 0);
 // Alte Spielstände an neue Map anpassen
 function migrate(d) {
+  if ((d.v ?? 1) < 3) { const li = landInit(); for (const k of Object.keys(li)) d[k] ??= li[k]; for (const v of Object.values(d.vehicles)) if (sumOf(v.grain) > 0) v.ctype ??= 'wheat'; }
+  if (!Object.values(d.vehicles).some((v) => v.type === 'woodtrailer') && !d.vehicles.wt1) d.vehicles.wt1 = { id: 'wt1', type: 'woodtrailer', owner: 'hof', x: 24, z: 14, rot: Math.PI / 2, fuel: 0, fill: 0, grain: {}, attached: null, attachedTo: null, lowered: false };
   for (const f of FIELDS) {
     const n = fieldCols(f) * fieldRows(f), cur = d.fields[f.id];
     if (!cur || cur.cells.length !== n) d.fields[f.id] = { owner: cur?.owner ?? f.owner, cells: String(f.init).repeat(n) };
@@ -79,7 +89,8 @@ function migrate(d) {
   for (const k of Object.keys(d.fields)) if (!FIELDS.some((f) => String(f.id) === k)) delete d.fields[k];
   for (const v of Object.values(d.vehicles)) { v.owner ??= 'hof'; if (Math.abs(v.x) > WORLD_BOUND || Math.abs(v.z) > WORLD_BOUND) { v.x = 0; v.z = 20; } }
   if ((d.v ?? 1) < 2) { d.hofMoney = Math.max(d.hofMoney, START.hofMoney); for (const p of Object.values(d.players)) p.money = Math.max(p.money, START.playerMoney); }
-  d.v = 2; return d;
+  for (const v of Object.values(d.vehicles)) if (!VDEF[v.type]) delete d.vehicles[v.id];
+  d.v = 3; return d;
 }
 
 class Room {
@@ -93,16 +104,17 @@ class Room {
   get ch() { return 'room:' + this.d.code; }
   playerById(id) { return Object.values(this.d.players).find((p) => p.id === id); }
   publicPlayers() { return Object.values(this.d.players).map((p) => ({ id: p.id, name: p.name, money: Math.round(p.money) })); }
-  econ() { return { hofMoney: Math.round(this.d.hofMoney), players: this.publicPlayers(), price: +(PRICES.wheatBase * this.d.priceFactor).toFixed(3) }; }
+  econ() { const f = this.d.priceFactor; return { hofMoney: Math.round(this.d.hofMoney), players: this.publicPlayers(), price: +(PRICES.wheatBase * f).toFixed(3), grapes: +(PRICES.grapesPerKg * (2 - f)).toFixed(3), wood: +(PRICES.woodPerFm * (0.5 + f / 2)).toFixed(1) }; }
   vehiclesPublic() {
     return Object.values(this.d.vehicles).map((v) => ({ id: v.id, type: v.type, owner: v.owner, x: +v.x.toFixed(2), z: +v.z.toFixed(2), rot: +v.rot.toFixed(3),
-      fuel: Math.round(v.fuel), fill: Math.round(v.fill), grain: Math.round(Object.values(v.grain).reduce((a, b) => a + b, 0)),
+      fuel: Math.round(v.fuel), fill: Math.round(v.fill), grain: +sumOf(v.grain).toFixed(1), ctype: v.ctype || null,
       attached: v.attached, attachedTo: v.attachedTo, lowered: v.lowered, driver: this.driverOf(v.id), tip: v.tip || 0 }));
   }
   driverOf(vid) { for (const p of this.online.values()) if (p.vid === vid) return p.id; return null; }
   fullState() {
     const fields = {}; for (const [k, f] of Object.entries(this.d.fields)) fields[k] = { owner: f.owner, cells: f.cells };
-    return { code: this.d.code, name: this.d.name, gameMin: this.d.gameMin, fields, vehicles: this.vehiclesPublic(), econ: this.econ() };
+    return { code: this.d.code, name: this.d.name, gameMin: this.d.gameMin, fields, vehicles: this.vehiclesPublic(), econ: this.econ(),
+      forests: this.d.forests, vineyards: this.d.vineyards, felled: Object.keys(this.d.felled).map(Number), piles: this.d.piles };
   }
   pay(owner, amount) {
     if (owner === 'hof') this.d.hofMoney += amount;
@@ -120,6 +132,13 @@ class Room {
         for (let i = 0; i < arr.length; i++) { const s = +arr[i]; if (s >= S.SOWN && s < S.READY) { arr[i] = String(s + 1); changed = true; } }
         if (changed) { f.cells = arr.join(''); io.to(this.ch).emit('field', { fid: +fid, owner: f.owner, cells: f.cells }); }
       }
+      for (const [vid, v] of Object.entries(this.d.vineyards)) {
+        let changed = false; const arr = v.cells.split('');
+        for (let i = 0; i < arr.length; i++) { const st = +arr[i]; if (st >= 1 && st < VINE_READY) { arr[i] = String(st + 1); changed = true; } }
+        if (changed) { v.cells = arr.join(''); io.to(this.ch).emit('vineyard', { vy: +vid, ...v }); }
+      }
+      const regrow = Object.entries(this.d.felled).filter(([, t]) => this.d.gameMin - t > TREE_REGROW_MIN).map(([id]) => +id);
+      if (regrow.length) { for (const id of regrow) delete this.d.felled[id]; io.to(this.ch).emit('trees', { regrow }); }
       this.dirty = true;
     }
     const day = Math.floor(this.d.gameMin / 1440);
@@ -219,7 +238,7 @@ io.on('connection', (sock) => {
     if (v) {
       const def = VDEF[v.type];
       const att = v.attached ? room.d.vehicles[v.attached] : null;
-      const working = (v.type === 'combine' && v.lowered) || (att && att.lowered);
+      const working = (['combine', 'grapeharvester'].includes(VDEF[v.type].kind) && v.lowered) || (att && att.lowered);
       v.fuel = Math.max(0, v.fuel - moved * (working ? 0.0055 : 0.0004) - dt * 0.0008);
       v.x = x; v.z = z; v.rot = rot; me.x = x; me.z = z;
       if (att && d.att) {
@@ -232,7 +251,7 @@ io.on('connection', (sock) => {
   on('enter', (d, ack) => {
     if (!room || me.vid) return;
     const v = room.d.vehicles[d.vid];
-    if (!v || !['tractor', 'combine'].includes(VDEF[v.type].kind)) return;
+    if (!v || !DRIVABLE.includes(VDEF[v.type].kind)) return;
     if (room.driverOf(v.id)) return toast('Fahrzeug ist besetzt');
     if (!mayUse(v)) return toast(`Gehört ${ownerName(v.owner)} (privat)`);
     if (dist(me.x, me.z, v.x, v.z) > 6) return toast('Zu weit entfernt');
@@ -257,20 +276,21 @@ io.on('connection', (sock) => {
     const f = fwd(v.rot), hx = v.x - f.x * VDEF[v.type].len / 2, hz = v.z - f.z * VDEF[v.type].len / 2;
     let best = null, bd = 3.5;
     for (const a of Object.values(room.d.vehicles)) {
-      const k = VDEF[a.type].kind; if (!['plough', 'drill', 'trailer'].includes(k) || a.attachedTo || !mayUse(a)) continue;
+      const k = VDEF[a.type].kind; if (![...MOUNTED, ...TOWED].includes(k) || a.attachedTo || !mayUse(a)) continue;
       const af = fwd(a.rot), ax = a.x + af.x * VDEF[a.type].len / 2, az = a.z + af.z * VDEF[a.type].len / 2;
       const dd = dist(hx, hz, ax, az); if (dd < bd) { bd = dd; best = a; }
     }
     if (!best) return toast('Kein Gerät an der Heckhydraulik (rückwärts an die Deichsel/den Dreipunkt fahren)');
+    if (VDEF[best.type].minPower && TOWED.includes(VDEF[best.type].kind) && VDEF[v.type].power < VDEF[best.type].minPower) return toast(`Zu schwach: braucht ${VDEF[best.type].minPower} PS`);
     best.attachedTo = v.id; v.attached = best.id; room.dirty = true;
     toast(`${VDEF[best.type].name} angekoppelt`);
   });
 
   on('lower', () => {
     const v = room && myV(); if (!v) return;
-    if (v.type === 'combine') { v.lowered = !v.lowered; return; }
+    if (['combine', 'grapeharvester'].includes(VDEF[v.type].kind)) { v.lowered = !v.lowered; return; }
     const a = v.attached && room.d.vehicles[v.attached];
-    if (!a || !['plough', 'drill'].includes(VDEF[a.type].kind)) return toast('Kein absenkbares Gerät angebaut');
+    if (!a || !MOUNTED.includes(VDEF[a.type].kind)) return toast('Kein absenkbares Gerät angebaut');
     if (!a.lowered && VDEF[v.type].power < VDEF[a.type].minPower) return toast(`Zu wenig Leistung: ${VDEF[a.type].name} braucht ${VDEF[a.type].minPower} PS`);
     a.lowered = !a.lowered;
   });
@@ -281,8 +301,8 @@ io.on('connection', (sock) => {
     if (!fst || !Array.isArray(d.cells) || d.cells.length === 0 || d.cells.length > 80) return;
     if (fst.owner !== 'hof' && fst.owner !== me.id) return toast('Dieses Feld gehört dir nicht');
     let tool, kind;
-    if (v.type === 'combine') { if (!v.lowered) return; tool = v; kind = 'combine'; }
-    else { const a = v.attached && room.d.vehicles[v.attached]; if (!a || !a.lowered) return; tool = a; kind = VDEF[a.type].kind; }
+    if (VDEF[v.type].kind === 'combine') { if (!v.lowered) return; tool = v; kind = 'combine'; }
+    else { const a = v.attached && room.d.vehicles[v.attached]; if (!a || !a.lowered) return; tool = a; kind = VDEF[a.type].kind; if (!['plough', 'drill'].includes(kind)) return; }
     const def = VDEF[tool.type];
     if (me.speed > def.workSpeed * 1.4 + 0.5) return toast(`Zu schnell! Max. ${Math.round(def.workSpeed * 3.6)} km/h beim Arbeiten`);
     let tx = tool.x, tz = tool.z;
@@ -301,9 +321,9 @@ io.on('connection', (sock) => {
         tool.fill -= need; arr[i] = String(S.SOWN); changes.push(i);
       } else if (kind === 'combine' && s === S.READY) {
         const kg = AGRO.yieldPerM2 * cellKg * (0.92 + Math.random() * 0.16);
-        const inTank = Object.values(v.grain).reduce((a, b) => a + b, 0);
+        const inTank = sumOf(v.grain);
         if (inTank + kg > def.tankCap) { toast('Korntank voll – auf Anhänger überladen (U)'); break; }
-        const owner = fst.owner; v.grain[owner] = (v.grain[owner] || 0) + kg; v.fill = inTank + kg;
+        const owner = fst.owner; v.grain[owner] = (v.grain[owner] || 0) + kg; v.fill = inTank + kg; v.ctype = 'wheat';
         arr[i] = String(S.STUBBLE); changes.push(i);
       }
     }
@@ -314,30 +334,124 @@ io.on('connection', (sock) => {
   }, workLim);
 
   on('unload', () => {
-    const v = room && myV(); if (!v || v.type !== 'combine') return;
-    const l = left(v.rot), px = v.x + l.x * 6, pz = v.z + l.z * 6;
+    const v = room && myV(); if (!v || !['combine', 'grapeharvester'].includes(VDEF[v.type].kind)) return;
+    const off = VDEF[v.type].kind === 'combine' ? 6 : 4;
+    const l = left(v.rot), px = v.x + l.x * off, pz = v.z + l.z * off;
     const tr = Object.values(room.d.vehicles).find((t) => VDEF[t.type].kind === 'trailer' && dist(t.x, t.z, px, pz) < 6);
-    if (!tr) return toast('Kein Anhänger unter dem Abtankrohr (links neben dem Mähdrescher)');
-    const space = VDEF[tr.type].cap - Object.values(tr.grain).reduce((a, b) => a + b, 0);
-    const inTank = Object.values(v.grain).reduce((a, b) => a + b, 0);
-    if (inTank <= 0) return toast('Korntank ist leer');
+    if (!tr) return toast(`Kein Kipper unter dem ${off === 6 ? 'Abtankrohr' : 'Abladeband'} (links daneben)`);
+    if (tr.ctype && sumOf(tr.grain) > 0.5 && tr.ctype !== v.ctype) return toast('Im Anhänger ist schon etwas anderes geladen');
+    const space = VDEF[tr.type].cap - sumOf(tr.grain), inTank = sumOf(v.grain);
+    if (inTank <= 0) return toast('Bunker ist leer');
     const ratio = Math.min(1, space / inTank);
     for (const [o, kg] of Object.entries(v.grain)) { const m = kg * ratio; tr.grain[o] = (tr.grain[o] || 0) + m; v.grain[o] = kg - m; if (v.grain[o] < 0.5) delete v.grain[o]; }
-    v.fill = Object.values(v.grain).reduce((a, b) => a + b, 0); room.dirty = true;
-    toast(`${Math.round(inTank * ratio).toLocaleString('de-AT')} kg Weizen überladen${ratio < 1 ? ' – Anhänger voll!' : ''}`);
+    tr.ctype = v.ctype; v.fill = sumOf(v.grain); if (v.fill < 0.5) v.ctype = null; room.dirty = true;
+    toast(`${Math.round(inTank * ratio).toLocaleString('de-AT')} kg ${tr.ctype === 'grapes' ? 'Trauben' : 'Weizen'} überladen${ratio < 1 ? ' – Anhänger voll!' : ''}`);
   });
 
   on('sell', () => {
     const v = room && myV(); if (!v) return;
-    const tr = v.attached && room.d.vehicles[v.attached];
-    if (!tr || VDEF[tr.type].kind !== 'trailer') return toast('Kein Anhänger angekoppelt');
-    const z = ZONES.grainSell; if (dist(tr.x, tr.z, z.x, z.z) > z.r + 4) return toast('Zum Abkippen in die Getreideannahme fahren');
-    const price = PRICES.wheatBase * room.d.priceFactor; let total = 0, kgAll = 0;
-    for (const [o, kg] of Object.entries(tr.grain)) { room.pay(o, kg * price); total += kg * price; kgAll += kg; }
-    if (kgAll <= 0) return toast('Anhänger ist leer');
-    tr.grain = {}; tr.tip = 4; room.dirty = true;
+    const att = v.attached && room.d.vehicles[v.attached];
+    const carrier = VDEF[v.type].kind === 'forwarder' ? v : att && TOWED.includes(VDEF[att.type].kind) ? att : null;
+    if (!carrier) return toast('Kein Anhänger angekoppelt');
+    const amount = sumOf(carrier.grain);
+    if (amount <= 0) return toast('Nichts geladen');
+    const t = carrier.ctype || 'wheat';
+    const zone = t === 'wood' ? ZONES.sawmill : t === 'grapes' ? ZONES.winery : ZONES.grainSell;
+    if (dist(carrier.x, carrier.z, zone.x, zone.z) > zone.r + 5) return toast(`Zum Verkaufen zu: ${zone.name}`);
+    const e = room.econ(), price = t === 'wood' ? e.wood : t === 'grapes' ? e.grapes : e.price;
+    let total = 0;
+    for (const [o, amt] of Object.entries(carrier.grain)) { room.pay(o, amt * price); total += amt * price; }
+    carrier.grain = {}; carrier.ctype = null; carrier.tip = 4; room.dirty = true;
+    const what = t === 'wood' ? `${amount.toFixed(1).replace('.', ',')} fm³ Holz` : t === 'grapes' ? `${(amount / 1000).toFixed(2)} t Trauben` : `${(amount / 1000).toFixed(2)} t Weizen`;
     io.to(room.ch).emit('econ', room.econ());
-    io.to(room.ch).emit('toast', { msg: `${myPlayer().name} verkauft ${(kgAll / 1000).toFixed(2)} t Weizen für ${Math.round(total).toLocaleString('de-AT')} €` });
+    io.to(room.ch).emit('toast', { msg: `${myPlayer().name} verkauft ${what} für ${Math.round(total).toLocaleString('de-AT')} €` });
+  });
+
+  // ---- Forst: Fällen (Harvester) und Laden (Forwarder / Rückewagen)
+  let lastFell = 0, lastLoad = 0;
+  on('fell', (d) => {
+    if (!room) return;
+    const v = myV(); if (v && VDEF[v.type].kind !== 'harvester') return;
+    if (Date.now() - lastFell < (v ? 4000 : 9000)) return toast(v ? 'Kran arbeitet noch…' : 'Motorsäge: der letzte Baum wird noch aufgearbeitet…');
+    const t = Number.isInteger(d.tid) ? TREES[d.tid] : null;
+    if (!t || room.d.felled[t.id] !== undefined) return;
+    if (v ? dist(t.x, t.z, v.x, v.z) > VDEF[v.type].reach + 1.5 : dist(t.x, t.z, me.x, me.z) > 4) return toast('Baum außer Reichweite');
+    const owner = room.d.forests[t.f]?.owner;
+    if (owner !== 'hof' && owner !== me.id) return toast('Dieser Wald gehört dir nicht – Parzelle beim Händler (L) kaufen');
+    if (v && v.fuel <= 0) return;
+    lastFell = Date.now(); if (v) v.fuel = Math.max(0, v.fuel - 0.4);
+    room.d.felled[t.id] = room.d.gameMin;
+    // Polter: an bestehenden in der Nähe anhängen oder neu anlegen
+    let pile = room.d.piles.find((p) => p.owner === owner && dist(p.x, p.z, t.x, t.z) < 7 && p.vol < 14);
+    if (!pile) { if (room.d.piles.length >= 300) room.d.piles.shift(); pile = { id: newId(), x: +(t.x + 1.5).toFixed(1), z: +t.z.toFixed(1), rot: +(Math.random() * 3).toFixed(2), vol: 0, owner }; room.d.piles.push(pile); }
+    pile.vol = +(pile.vol + t.vol).toFixed(1); room.dirty = true;
+    io.to(room.ch).emit('trees', { felled: [t.id], by: v ? v.id : null });
+    io.to(room.ch).emit('piles', room.d.piles);
+  });
+  on('loadWood', () => {
+    const v = room && myV(); if (!v) return;
+    const att = v.attached && room.d.vehicles[v.attached];
+    const carrier = VDEF[v.type].kind === 'forwarder' ? v : att && VDEF[att.type].kind === 'woodtrailer' ? att : null;
+    if (!carrier) return toast('Du brauchst einen Forwarder oder einen Rückewagen');
+    if (Date.now() - lastLoad < 2500) return; lastLoad = Date.now();
+    if (carrier.ctype && carrier.ctype !== 'wood' && sumOf(carrier.grain) > 0) return;
+    const reach = VDEF[carrier.type].reach + 1.5;
+    const pile = room.d.piles.filter((p) => dist(p.x, p.z, carrier.x, carrier.z) < reach + VDEF[carrier.type].len / 2).sort((a, b) => dist(a.x, a.z, carrier.x, carrier.z) - dist(b.x, b.z, carrier.x, carrier.z))[0];
+    if (!pile) return toast('Kein Holzpolter in Kranreichweite');
+    if (pile.owner !== 'hof' && pile.owner !== me.id) return toast('Das Holz gehört jemand anderem');
+    const space = VDEF[carrier.type].cap - sumOf(carrier.grain); if (space < 0.1) return toast('Ladung voll – zum Sägewerk fahren');
+    const m = Math.min(space, pile.vol, 3); // pro Kranhub max. 3 fm³
+    carrier.grain[pile.owner] = (carrier.grain[pile.owner] || 0) + m; carrier.ctype = 'wood';
+    pile.vol = +(pile.vol - m).toFixed(1); if (pile.vol < 0.1) room.d.piles = room.d.piles.filter((p) => p !== pile);
+    room.dirty = true; io.to(room.ch).emit('piles', room.d.piles);
+  });
+
+  // ---- Weinbau
+  on('vwork', (d) => {
+    const v = room && myV(); if (!v) return;
+    const vy = VINEYARDS.find((x) => x.id === d.vy); const st = vy && room.d.vineyards[vy.id];
+    if (!st || !Array.isArray(d.cells) || !d.cells.length || d.cells.length > 60) return;
+    if (st.owner !== 'hof' && st.owner !== me.id) return toast('Dieser Weingarten gehört dir nicht');
+    let tool, kind;
+    if (VDEF[v.type].kind === 'grapeharvester') { if (!v.lowered) return; tool = v; kind = 'grapeharvester'; }
+    else { const a = v.attached && room.d.vehicles[v.attached]; if (!a || !a.lowered) return; tool = a; kind = VDEF[a.type].kind; }
+    const def = VDEF[tool.type];
+    if (me.speed > def.workSpeed * 1.4 + 0.5) return toast(`Zu schnell! Max. ${Math.round(def.workSpeed * 3.6)} km/h im Weingarten`);
+    const total = vy.rows * vineSegs(vy), cells = st.cells.split(''), bonus = st.bonus.split(''), changes = [];
+    for (const i of d.cells) {
+      if (!Number.isInteger(i) || i < 0 || i >= total) continue;
+      const c = vineCellCenter(vy, i); if (dist(c.x, c.z, tool.x, tool.z) > def.workWidth / 2 + 5) continue;
+      const s = +cells[i], b = +bonus[i];
+      if (kind === 'vinemulch' && s === 0) { cells[i] = '1'; bonus[i] = '0'; changes.push(i); }
+      else if (kind === 'vinespray' && s >= 1 && s < VINE_READY && !(b & 1)) { bonus[i] = String(b | 1); changes.push(i); }
+      else if (kind === 'vinetrim' && s >= 2 && s < VINE_READY && !(b & 2)) { bonus[i] = String(b | 2); changes.push(i); }
+      else if (kind === 'grapeharvester' && s === VINE_READY) {
+        const kg = AGRO.grapeYieldPerM2 * VINE_ROW * VINE_SEG * (1 + 0.15 * ((b & 1) + ((b & 2) >> 1))) * (0.9 + Math.random() * 0.2);
+        if (sumOf(v.grain) + kg > def.tankCap) { toast('Traubenbunker voll – auf Kipper überladen (U)'); break; }
+        v.grain[st.owner] = (v.grain[st.owner] || 0) + kg; v.ctype = 'grapes'; v.fill = sumOf(v.grain);
+        cells[i] = '0'; bonus[i] = '0'; changes.push(i);
+      }
+    }
+    if (changes.length) {
+      st.cells = cells.join(''); st.bonus = bonus.join(''); room.dirty = true;
+      io.to(room.ch).emit('vcells', { vy: vy.id, idx: changes, s: changes.map((i) => +cells[i]), b: changes.map((i) => +bonus[i]) });
+    }
+  }, workLim);
+
+  // ---- Grundstücke: Wald & Weingarten
+  on('buyLand', (d) => {
+    if (!room) return;
+    let st, price, label;
+    if (d.kind === 'forest') { const f = FORESTS.find((x) => x.id === d.id); st = f && room.d.forests[f.id]; if (f) { price = Math.round(forestArea(f) * PRICES.forestPerM2); label = f.name; } }
+    else if (d.kind === 'vine') { const v = VINEYARDS.find((x) => x.id === d.id); st = v && room.d.vineyards[v.id]; if (v) { price = Math.round(vineArea(v) * PRICES.vinePerM2); label = 'Weingarten ' + v.name; } }
+    if (!st || st.owner) return toast('Nicht zu verkaufen');
+    const p = myPlayer();
+    if (d.from === 'hof') { if (room.d.hofMoney < price) return toast('Zu wenig Geld in der Hofkasse'); room.d.hofMoney -= price; st.owner = 'hof'; }
+    else { if (p.money < price) return toast('Zu wenig Geld'); p.money -= price; st.owner = me.id; }
+    room.dirty = true;
+    io.to(room.ch).emit('land', { forests: room.d.forests, vineyards: Object.fromEntries(Object.entries(room.d.vineyards).map(([k, v]) => [k, { owner: v.owner }])) });
+    io.to(room.ch).emit('econ', room.econ());
+    io.to(room.ch).emit('toast', { msg: `${p.name} kauft ${label} ${d.from === 'hof' ? 'für den Hof' : 'privat'} (${price.toLocaleString('de-AT')} €)` });
   });
 
   on('refill', () => {

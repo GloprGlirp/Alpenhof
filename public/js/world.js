@@ -1,5 +1,5 @@
 import * as THREE from '/vendor/three.module.js';
-import { FIELDS, CELL, S, ZONES, ROADS, BUILDINGS, VILLAGE, DEALER_SLOTS, fieldCols, fieldRows, sampleRoad, roadClearance, fieldAt } from '/shared/config.js';
+import { FIELDS, CELL, S, ZONES, ROADS, BUILDINGS, VILLAGE, DEALER_SLOTS, TREES, VINEYARDS, VINE_ROW, VINE_SEG, VINE_READY, fieldCols, fieldRows, sampleRoad, roadClearance, fieldAt, forestAt, vineAt, vineSegs } from '/shared/config.js';
 import * as Mdl from './models.js';
 
 let seed = 12345;
@@ -26,6 +26,7 @@ export function isFree(x, z, roadGap = 8, margin = 4) {
   for (const b of ALL_BUILDINGS) if (Math.abs(x - b.x) < b.hw + margin && Math.abs(z - b.z) < b.hd + margin) return false;
   for (const zn of Object.values(ZONES)) if (Math.hypot(x - zn.x, z - zn.z) < zn.r + margin) return false;
   if (inRect(x, z, PASTURE, margin) || inRect(x, z, FARMYARD, margin)) return false;
+  if (forestAt(x, z) || vineAt(x, z) || vineAt(x + margin, z) || vineAt(x - margin, z)) return false;
   return true;
 }
 
@@ -65,8 +66,8 @@ export function buildScenery(scene) {
   buildVillage(scene);
   buildGrainStation(scene);
   buildDealer(scene);
-  buildVineyard(scene);
   buildPasture(scene);
+  buildProcessing(scene);
   buildTrees(scene);
   for (const [k, z] of Object.entries(ZONES)) zoneMarker(scene, z, k === 'grainSell' ? 0xffc83d : k === 'dealer' ? 0xc98bff : 0x5ad1ff);
 }
@@ -185,19 +186,12 @@ function buildDealer(scene) {
   place(scene, Mdl.signBoard('Landtechnik Hinterberger', 'Händler · L = Shop'), z.x - 22, z.z + 18, -Math.PI / 2);
 }
 
-function buildVineyard(scene) {
-  const x0 = -900, z0 = -420, rows = 30, len = 100;
-  const post = new THREE.BoxGeometry(0.1, 1.8, 0.1), hedge = new THREE.BoxGeometry(0.7, 1.3, 1.5);
-  const pm = Mdl.mat(0x6b5236, 0.9), hm = Mdl.mat(0x4d7a2a, 0.95);
-  const pi = new THREE.InstancedMesh(post, pm, rows * 20), hi = new THREE.InstancedMesh(hedge, hm, rows * 66);
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sv = new THREE.Vector3(); let np = 0, nh = 0;
-  for (let r = 0; r < rows; r++) {
-    const x = x0 + r * 2.6;
-    for (let k = 0; k < 20; k++) { m4.makeTranslation(x, 0.9, z0 + k * (len / 19)); pi.setMatrixAt(np++, m4); }
-    for (let k = 0; k < 66; k++) { sv.set(1, 0.85 + rnd() * 0.3, 1); m4.compose(new THREE.Vector3(x, 1.15, z0 + 0.8 + k * 1.48), q, sv); hi.setMatrixAt(nh++, m4); }
-  }
-  pi.castShadow = hi.castShadow = true; scene.add(pi, hi);
-  place(scene, Mdl.signBoard('Weingarten Riede Sonnberg', 'Weinbau – kommt in Phase 2'), x0 + 38, z0 + len + 8, Math.PI);
+function buildProcessing(scene) {
+  const sm = B('sawmill'); place(scene, Mdl.sawmill(), sm.x, sm.z, sm.rot);
+  place(scene, Mdl.signBoard('Sägewerk Pichler', 'Rundholz-Annahme · K = verkaufen'), ZONES.sawmill.x - 16, ZONES.sawmill.z - 10, Math.PI / 2);
+  const w = B('winery'); place(scene, Mdl.winery(), w.x, w.z, w.rot);
+  place(scene, Mdl.signBoard('Weinkellerei', 'Traubenannahme · K = verkaufen'), ZONES.winery.x + 4, ZONES.winery.z + 14, 0);
+  for (const v of VINEYARDS) place(scene, Mdl.signBoard('Weingarten ' + v.name, 'Weinbau'), v.x0 + (v.rows * VINE_ROW) / 2, v.z0 + v.len + 7, Math.PI);
 }
 
 export function tree(kind) {
@@ -211,6 +205,92 @@ export function tree(kind) {
   }
   return g;
 }
+// ---------------- Wirtschaftswald (fällbar) ----------------
+export class ForestView {
+  constructor(scene) {
+    const proto = tree('spruce'); proto.updateMatrixWorld(true);
+    this.parts = []; this.m4 = new THREE.Matrix4(); this.zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    const q = new THREE.Quaternion(), sv = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    this.base = TREES.map((t) => { q.setFromAxisAngle(up, t.r); sv.setScalar(t.s); p.set(t.x, 0, t.z); return new THREE.Matrix4().compose(p, q, sv); });
+    proto.traverse((o) => {
+      if (!o.isMesh) return;
+      const im = new THREE.InstancedMesh(o.geometry, o.material, TREES.length); im.castShadow = true; im.receiveShadow = true;
+      TREES.forEach((t, i) => im.setMatrixAt(i, this.m4.copy(this.base[i]).multiply(o.matrixWorld)));
+      this.parts.push({ im, local: o.matrixWorld.clone() }); scene.add(im);
+    });
+    this.stumps = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.36, 0.45, 8), Mdl.mat(0xc9a36f, 0.9), TREES.length);
+    for (let i = 0; i < TREES.length; i++) this.stumps.setMatrixAt(i, this.zero);
+    scene.add(this.stumps);
+    this.felled = new Set();
+    this.grid = new Map(); // Raster für Kollision & Suche
+    for (const t of TREES) { const k = this.key(t.x, t.z); if (!this.grid.has(k)) this.grid.set(k, []); this.grid.get(k).push(t); }
+  }
+  key(x, z) { return Math.floor(x / 20) + ',' + Math.floor(z / 20); }
+  set(id, felled) {
+    if (felled) this.felled.add(id); else this.felled.delete(id);
+    for (const pt of this.parts) { pt.im.setMatrixAt(id, felled ? this.zero : this.m4.copy(this.base[id]).multiply(pt.local)); pt.im.instanceMatrix.needsUpdate = true; }
+    const t = TREES[id]; this.m4.makeTranslation(t.x, 0.22, t.z); this.stumps.setMatrixAt(id, felled ? this.m4 : this.zero); this.stumps.instanceMatrix.needsUpdate = true;
+  }
+  near(x, z, r) {
+    const out = [];
+    for (let gx = Math.floor((x - r) / 20); gx <= Math.floor((x + r) / 20); gx++) for (let gz = Math.floor((z - r) / 20); gz <= Math.floor((z + r) / 20); gz++)
+      for (const t of this.grid.get(gx + ',' + gz) || []) if (!this.felled.has(t.id) && Math.hypot(t.x - x, t.z - z) < r) out.push(t);
+    return out;
+  }
+}
+export class PileView {
+  constructor(scene) {
+    this.im = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.2, 4.2, 8), Mdl.mat(0x9b7348, 0.9), 300 * 18);
+    this.im.castShadow = true; this.im.count = 0; scene.add(this.im); this.list = [];
+  }
+  set(piles) {
+    this.list = piles; const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1); let n = 0;
+    for (const p of piles) {
+      const logs = Math.max(1, Math.ceil(Math.min(1, p.vol / 15) * 18));
+      for (let i = 0; i < logs && n < this.im.instanceMatrix.count; i++) {
+        const row = Math.floor(i / 6), col = i % 6, lx = -1.3 + col * 0.48 + (row % 2) * 0.12, ly = 0.2 + row * 0.34;
+        e.set(Math.PI / 2, 0, 0); q.setFromEuler(e); const qr = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.rot);
+        v.set(lx, ly, 0).applyQuaternion(qr).add(new THREE.Vector3(p.x, 0, p.z));
+        m4.compose(v, qr.multiply(q), one); this.im.setMatrixAt(n++, m4);
+      }
+    }
+    this.im.count = n; this.im.instanceMatrix.needsUpdate = true;
+  }
+}
+
+// ---------------- Weingärten ----------------
+const VINE_LOOK = [{ h: 0.55, c: 0x6b6a3c }, { h: 0.7, c: 0x7fae46 }, { h: 0.95, c: 0x5f9a38 }, { h: 1.15, c: 0x4f8a30 }, { h: 1.25, c: 0x4a7f2c }, { h: 1.3, c: 0x4b7a2b }];
+export class VineyardView {
+  constructor(scene, def) {
+    this.def = def; this.segs = vineSegs(def); this.n = def.rows * this.segs; this.cells = new Uint8Array(this.n); this.bonus = new Uint8Array(this.n); this.owner = null;
+    this.hedge = new THREE.InstancedMesh(new THREE.BoxGeometry(0.75, 1, VINE_SEG * 0.98), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }), this.n);
+    this.grapes = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.16, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }), this.n * 2);
+    this.hedge.castShadow = true; this.hedge.receiveShadow = true; scene.add(this.hedge, this.grapes);
+    const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 1.9, 0.1), Mdl.mat(0x6b5236, 0.9), def.rows * (Math.floor(def.len / 5) + 1)); const m4 = new THREE.Matrix4(); let k = 0;
+    for (let r = 0; r < def.rows; r++) for (let z = 0; z <= def.len; z += 5) { m4.makeTranslation(def.x0 + r * VINE_ROW, 0.95, def.z0 + z); posts.setMatrixAt(k++, m4); }
+    posts.count = k; scene.add(posts);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(def.rows * VINE_ROW, def.len), Mdl.mat(0x6f6a45, 1)); ground.rotation.x = -Math.PI / 2;
+    ground.position.set(def.x0 + (def.rows - 1) * VINE_ROW / 2, 0.03, def.z0 + def.len / 2); ground.receiveShadow = true; scene.add(ground);
+    this.m4 = m4; this.col = new THREE.Color();
+  }
+  center(i) { const r = Math.floor(i / this.segs), k = i % this.segs; return [this.def.x0 + r * VINE_ROW, this.def.z0 + (k + 0.5) * VINE_SEG]; }
+  paint(i) {
+    const s = this.cells[i], look = VINE_LOOK[s], [x, z] = this.center(i), h = ((i * 7919) % 13) / 100;
+    this.m4.makeScale(1 - (s === 0 ? 0.3 : 0), look.h + h, 1); this.m4.setPosition(x, (look.h + h) / 2 + 0.35, z); this.hedge.setMatrixAt(i, this.m4);
+    this.col.setHex(look.c).offsetHSL(0, 0, (h - 0.06) * 0.5); this.hedge.setColorAt(i, this.col);
+    for (const side of [0, 1]) {
+      const j = i * 2 + side;
+      if (s >= 3) { const sc = s === 3 ? 0.6 : s === 4 ? 0.85 : 1.1; this.m4.makeScale(sc, sc * 1.4, sc); this.m4.setPosition(x + (side ? 0.4 : -0.4), 0.75, z + (side ? 0.5 : -0.4)); this.col.setHex(s === VINE_READY ? 0x4a1f4f : s === 4 ? 0x7a4a6a : 0x8fb050); }
+      else { this.m4.makeScale(0, 0, 0); }
+      this.grapes.setMatrixAt(j, this.m4); this.grapes.setColorAt(j, this.col);
+    }
+  }
+  setAll(st) { this.owner = st.owner; if (st.cells) for (let i = 0; i < this.n; i++) { this.cells[i] = +st.cells[i] || 0; this.bonus[i] = +st.bonus[i] || 0; this.paint(i); } this.flush(); }
+  setCells(idx, s, b) { idx.forEach((i, k) => { this.cells[i] = s[k]; this.bonus[i] = b[k]; this.paint(i); }); this.flush(); }
+  flush() { for (const im of [this.hedge, this.grapes]) { im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; } }
+  stats() { const c = new Array(6).fill(0); for (const s of this.cells) c[s]++; return c; }
+}
+
 function scatterInstanced(scene, proto, pts) {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   proto.updateMatrixWorld(true);
@@ -221,13 +301,10 @@ function scatterInstanced(scene, proto, pts) {
     scene.add(im);
   });
 }
-const VINEYARD = { x0: -906, x1: -817, z0: -428, z1: -300 };
 function buildTrees(scene) {
   const spruce = [], broad = [];
-  const tryAdd = (arr, x, z, gap = 9) => { if (!inRect(x, z, VINEYARD, 6) && isFree(x, z, gap, 5)) arr.push([x, z, 0.8 + rnd() * 0.7, rnd() * 6]); };
-  for (let i = 0; i < 1400; i++) tryAdd(spruce, 600 + rnd() * 450, 250 + rnd() * 600, 12);   // Gemeindewald NO
-  for (let i = 0; i < 900; i++) tryAdd(spruce, -1100 + rnd() * 180, -700 + rnd() * 1300, 12); // Waldrand West
-  for (let i = 0; i < 500; i++) tryAdd(spruce, -600 + rnd() * 500, 600 + rnd() * 300, 12);   // Hangwald Nord
+  const tryAdd = (arr, x, z, gap = 9) => { if (isFree(x, z, gap, 5)) arr.push([x, z, 0.8 + rnd() * 0.7, rnd() * 6]); };
+  for (let i = 0; i < 300; i++) tryAdd(spruce, -1140 + rnd() * 40, -700 + rnd() * 1300, 12); // Waldsaum ganz im Westen
   // Alleebäume entlang der Landesstraße – im festen Abstand, nur wo frei
   for (const r of ROADS.filter((r) => !r.gravel)) {
     const pts = sampleRoad(r, 3);
@@ -242,7 +319,7 @@ function buildTrees(scene) {
   for (let i = 0; i < 80; i++) tryAdd(broad, -560 + rnd() * 240, 60 + rnd() * 260, 10); // Dorfgärten
   scatterInstanced(scene, tree('spruce'), spruce);
   scatterInstanced(scene, tree('broad'), broad);
-  place(scene, Mdl.signBoard('Gemeindewald', 'Forstwirtschaft – kommt in Phase 2'), 600, 245, Math.PI / 2);
+  place(scene, Mdl.signBoard('Gemeindewald', 'Forst · Parzellen A–D'), 645, 300, Math.PI / 2);
 }
 export const cows = [];
 function buildPasture(scene) {

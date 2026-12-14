@@ -56,7 +56,7 @@ export function wheel(r, w, lugs = true) {
 function addLabelPlate(parent, z) { box(0.52, 0.12, 0.02, mat(0xffffff, 0.5), 0, 0.9, z, parent); }
 
 // ---------------- Traktor ----------------
-export function tractor(color, scale = 1) {
+export function tractor(color, scale = 1, variant = '') {
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
   const paint = mat(color, 0.32, 0.45);
   const wb = 2.75;
@@ -102,7 +102,15 @@ export function tractor(color, scale = 1) {
   fl.position.set(0.95, 0.62, wb * 0.67); fr.position.set(-0.95, 0.62, wb * 0.67);
   rl.position.set(1.02, 0.95, -wb * 0.33); rr.position.set(-1.02, 0.95, -wb * 0.33);
   g.add(fl, fr, rl, rr);
-  g.scale.setScalar(scale);
+  if (variant === 'forest') { // Forstschutz: Frontschild, Kabinengitter, Seilwinde
+    const steel = mat(0x2c2f31, 0.5, 0.6);
+    box(2.3, 0.9, 0.18, steel, 0, 0.75, 3.15, body);
+    for (let i = -3; i <= 3; i++) box(0.04, 1.3, 0.04, steel, i * 0.24, 2.15, 0.36, body);
+    for (const s of [-1, 1]) for (let i = 0; i < 4; i++) box(0.04, 0.04, 1.7, steel, s * 0.82, 1.7 + i * 0.35, -0.55, body);
+    const winch = box(2.2, 1.5, 0.45, mat(0xd1761a, 0.4, 0.4), 0, 1.1, -2.45, body);
+    const drum = cyl(0.25, 0.25, 1.6, steel, 12, body); drum.rotation.z = Math.PI / 2; drum.position.set(0, 1.25, -2.15); void winch;
+  }
+  if (Array.isArray(scale)) g.scale.set(...scale); else g.scale.setScalar(scale);
   g.userData = { steerWheels: [fl, fr], wheels: [fl, fr, rl, rr], steeringWheel: sw, beacon };
   return g;
 }
@@ -356,8 +364,168 @@ export function signBoard(text, sub = '') {
   if (sub) { x.font = '30px system-ui, sans-serif'; x.fillText(sub, 256, 122); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const g = new THREE.Group();
-  const board = new THREE.Mesh(new THREE.BoxGeometry(5, 1.56, 0.1), [M.black, M.black, M.black, M.black, new THREE.MeshStandardMaterial({ map: t, roughness: 0.8 }), M.black]);
+  const face = new THREE.MeshStandardMaterial({ map: t, roughness: 0.8 });
+  const board = new THREE.Mesh(new THREE.BoxGeometry(5, 1.56, 0.1), [M.black, M.black, M.black, M.black, face, face]);
   board.position.y = 2.6; board.castShadow = true; g.add(board);
   for (const s of [-1, 1]) box(0.14, 2.6, 0.14, mat(0x5a3b20, 0.9), s * 2.2, 1.3, -0.08, g);
+  return g;
+}
+
+// ---------------- Grubber ----------------
+export function cultivator() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const red = mat(0xb3261e, 0.4, 0.45);
+  box(0.9, 0.9, 0.3, red, 0, 0.85, 1.35, body);
+  for (const z of [0.8, 0, -0.7]) box(4.0, 0.14, 0.14, red, 0, 0.75, z, body);
+  for (let i = 0; i < 13; i++) { const x = -1.8 + i * 0.3, z = i % 2 ? 0.5 : -0.25; const t = box(0.06, 0.75, 0.08, M.darkSteel, x, 0.38, z, body); t.rotation.x = 0.35; }
+  const roll = cyl(0.27, 0.27, 4.0, M.darkSteel, 14, body); roll.rotation.z = Math.PI / 2; roll.position.set(0, 0.27, -1.2);
+  g.userData = { body, workY: 0, raiseY: 0.4, wheels: [] };
+  return g;
+}
+
+// ---------------- Forst ----------------
+function crane(color, len = 7) {
+  const base = new THREE.Group(); // dreht um Y
+  const steel = mat(color, 0.45, 0.45);
+  cyl(0.35, 0.45, 0.8, M.darkSteel, 12, base).position.y = 0.4;
+  const boom = new THREE.Group(); boom.position.y = 0.9; boom.rotation.x = -0.5; base.add(boom);
+  box(0.28, 0.32, len * 0.5, steel, 0, 0, len * 0.25, boom);
+  const stick = new THREE.Group(); stick.position.z = len * 0.5; stick.rotation.x = 1.2; boom.add(stick);
+  box(0.24, 0.26, len * 0.5, steel, 0, 0, len * 0.25, stick);
+  const head = new THREE.Group(); head.position.z = len * 0.5; stick.add(head);
+  return { base, boom, stick, head };
+}
+export function harvester() {
+  const g = new THREE.Group(); const paint = mat(0x5e7a2e, 0.4, 0.4), dark = mat(0x2a2d2e, 0.6, 0.4);
+  box(2.4, 1.1, 3.0, paint, 0, 1.5, -2.0, g);           // Motorrahmen hinten
+  box(2.3, 0.9, 3.0, paint, 0, 1.35, 1.4, g);           // Vorderrahmen
+  box(0.9, 0.6, 1.0, dark, 0, 1.2, -0.3, g);            // Knickgelenk
+  const cab = new THREE.Group(); cab.position.set(0, 1.85, 1.0); g.add(cab);
+  const gl = box(1.8, 1.6, 1.8, M.glass, 0, 0.8, 0, cab); gl.castShadow = false;
+  for (const [x, z] of [[-0.88, 0.88], [0.88, 0.88], [-0.88, -0.88], [0.88, -0.88]]) box(0.08, 1.65, 0.08, dark, x, 0.8, z, cab);
+  box(2.0, 0.14, 2.0, paint, 0, 1.68, 0, cab);
+  for (const s of [-0.6, -0.2, 0.2, 0.6]) box(0.16, 0.08, 0.05, M.light, s, 1.6, 1.0, cab);
+  const beacon = cyl(0.09, 0.09, 0.16, M.beacon, 10, cab); beacon.position.set(0.7, 1.8, -0.6);
+  const cr = crane(0x5e7a2e, 9); cr.base.position.set(0, 1.8, 2.6); g.add(cr.base);
+  const headBox = box(0.9, 1.1, 0.7, mat(0xd8a21c, 0.4, 0.4), 0, -0.5, 0, cr.head); void headBox;
+  const saw = box(0.06, 0.12, 0.8, M.steel, 0.5, -0.9, 0.2, cr.head); void saw;
+  const wheels = [];
+  for (const z of [2.3, 0.9, -1.2, -2.6]) for (const sd of [-1, 1]) { const w = wheel(0.72, 0.6); w.position.set(sd * 1.25, 0.72, z); g.add(w); wheels.push(w); }
+  g.userData = { wheels, steerWheels: [], crane: cr, beacon };
+  return g;
+}
+function logLoad(cap, len = 4.2, wid = 2.2) {
+  const grp = new THREE.Group(); const wood = mat(0x9b7348, 0.9), end = mat(0xd9b47c, 0.85);
+  const n = 18, logs = [];
+  for (let i = 0; i < n; i++) {
+    const row = Math.floor(i / 6), col = i % 6;
+    const l = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, len, 8), [wood, end, end]); l.rotation.x = Math.PI / 2;
+    l.position.set(-wid / 2 + 0.2 + col * (wid - 0.4) / 5 + (row % 2) * 0.1, 0.2 + row * 0.34, 0); l.castShadow = true; grp.add(l); logs.push(l);
+  }
+  grp.userData = { logs, cap };
+  return grp;
+}
+export function setLogLoad(load, amount) { const n = Math.ceil(Math.min(1, amount / load.userData.cap) * load.userData.logs.length); load.userData.logs.forEach((l, i) => { l.visible = i < n; }); }
+function bunk(parent, z0, len, wid, color) {
+  const steel = mat(color, 0.45, 0.45);
+  for (let i = 0; i < 4; i++) { const z = z0 - i * (len / 3); box(wid, 0.15, 0.2, steel, 0, 0, z, parent); for (const s of [-1, 1]) box(0.12, 1.6, 0.12, steel, s * wid / 2, 0.8, z, parent); }
+}
+export function forwarder() {
+  const g = new THREE.Group(); const paint = mat(0x5e7a2e, 0.4, 0.4), dark = mat(0x2a2d2e, 0.6, 0.4);
+  box(2.3, 1.1, 3.3, paint, 0, 1.45, 3.0, g);
+  const cab = new THREE.Group(); cab.position.set(0, 2.0, 3.5); g.add(cab);
+  const gl = box(1.7, 1.5, 1.6, M.glass, 0, 0.75, 0, cab); gl.castShadow = false;
+  box(1.9, 0.14, 1.8, paint, 0, 1.55, 0, cab);
+  for (const s of [-0.5, 0, 0.5]) box(0.16, 0.08, 0.05, M.light, s, 1.48, 0.86, cab);
+  const beacon = cyl(0.09, 0.09, 0.16, M.beacon, 10, cab); beacon.position.set(0.6, 1.7, -0.5);
+  box(0.9, 0.6, 1.0, dark, 0, 1.2, 1.1, g);
+  box(1.0, 0.4, 5.6, dark, 0, 1.15, -1.9, g);
+  const bk = new THREE.Group(); bk.position.set(0, 1.4, 0); g.add(bk); bunk(bk, 0.2, 4.6, 2.5, 0x2a2d2e);
+  const load = logLoad(14, 4.6, 2.4); load.position.set(0, 1.5, -2.1); g.add(load);
+  const cr = crane(0x5e7a2e, 7); cr.base.position.set(0, 1.8, 1.2); cr.base.rotation.y = Math.PI; g.add(cr.base);
+  box(0.6, 0.5, 0.6, dark, 0, -0.3, 0, cr.head);
+  const wheels = [];
+  for (const z of [3.5, 2.2, -1.6, -3.0]) for (const sd of [-1, 1]) { const w = wheel(0.72, 0.6); w.position.set(sd * 1.25, 0.72, z); g.add(w); wheels.push(w); }
+  g.userData = { wheels, steerWheels: [], crane: cr, logs: load, beacon };
+  return g;
+}
+export function woodtrailer() {
+  const g = new THREE.Group(); const paint = mat(0xd1761a, 0.4, 0.4), dark = mat(0x2a2d2e, 0.6, 0.4);
+  box(0.14, 0.14, 2.2, dark, 0, 0.75, 2.6, g);
+  box(0.8, 0.25, 4.8, dark, 0, 0.95, 0.0, g);
+  const bk = new THREE.Group(); bk.position.set(0, 1.1, 0); g.add(bk); bunk(bk, 1.6, 4.4, 2.2, 0xd1761a);
+  const load = logLoad(9, 4.4, 2.1); load.position.set(0, 1.2, -0.6); g.add(load);
+  const cr = crane(0xd1761a, 6); cr.base.position.set(0, 1.1, 2.1); cr.base.rotation.y = Math.PI; g.add(cr.base);
+  box(0.5, 0.45, 0.5, dark, 0, -0.3, 0, cr.head);
+  const wheels = [];
+  for (const z of [-0.9, -2.0]) for (const sd of [-1, 1]) { const w = wheel(0.55, 0.45); w.position.set(sd * 1.0, 0.55, z); g.add(w); wheels.push(w); }
+  void paint;
+  g.userData = { wheels, crane: cr, logs: load };
+  return g;
+}
+// Holzpolter (Stapel am Boden)
+export function logPile() { const p = logLoad(15, 4.2, 2.6); p.userData.pile = true; return p; }
+
+// ---------------- Weinbau ----------------
+export function grapeHarvester() {
+  const g = new THREE.Group(); const paint = mat(0xc5452a, 0.4, 0.4), dark = mat(0x2a2d2e, 0.6, 0.4);
+  // Portalrahmen über der Rebzeile
+  for (const s of [-1, 1]) { box(0.35, 2.6, 4.6, paint, s * 1.05, 1.9, 0, g); box(0.5, 0.5, 1.2, dark, s * 1.05, 0.9, 1.6, g); }
+  box(2.5, 0.5, 4.6, paint, 0, 3.4, 0, g);
+  for (const s of [-1, 1]) box(0.9, 1.0, 2.6, mat(0x9a9fa3, 0.4, 0.6), s * 0.8, 4.1, -0.9, g); // Traubenbunker
+  const cab = new THREE.Group(); cab.position.set(0, 3.65, 1.4); g.add(cab);
+  const gl = box(1.6, 1.4, 1.4, M.glass, 0, 0.7, 0, cab); gl.castShadow = false;
+  box(1.8, 0.12, 1.6, paint, 0, 1.45, 0, cab);
+  const beacon = cyl(0.09, 0.09, 0.16, M.beacon, 10, cab); beacon.position.set(0.6, 1.6, -0.5);
+  const shaker = new THREE.Group(); shaker.position.set(0, 1.4, 0.8); g.add(shaker);
+  for (const s of [-1, 1]) for (let i = 0; i < 5; i++) box(0.05, 0.05, 1.4, mat(0xe0d8c0, 0.5), s * 0.45, -0.3 + i * 0.22, 0, shaker);
+  const fl = wheel(0.62, 0.42), fr = wheel(0.62, 0.42), rl = wheel(0.62, 0.42), rr = wheel(0.62, 0.42);
+  fl.position.set(1.05, 0.62, 1.6); fr.position.set(-1.05, 0.62, 1.6); rl.position.set(1.05, 0.62, -1.6); rr.position.set(-1.05, 0.62, -1.6);
+  g.add(fl, fr, rl, rr);
+  g.userData = { wheels: [fl, fr, rl, rr], steerWheels: [fl, fr], shaker, beacon };
+  return g;
+}
+export function vineMulcher() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const c = mat(0x2f6b8f, 0.4, 0.4);
+  box(0.6, 0.6, 0.25, c, 0, 0.7, 0.75, body);
+  box(1.7, 0.35, 1.1, c, 0, 0.3, 0, body);
+  const roll = cyl(0.12, 0.12, 1.6, M.darkSteel, 10, body); roll.rotation.z = Math.PI / 2; roll.position.set(0, 0.12, -0.55);
+  g.userData = { body, workY: 0, raiseY: 0.3, wheels: [] }; return g;
+}
+export function vineSprayer() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const tank = new THREE.Mesh(new THREE.SphereGeometry(0.75, 16, 10), mat(0xe8e6de, 0.35, 0.1)); tank.scale.set(1, 0.9, 1.2); tank.position.set(0, 1.05, 0.3); tank.castShadow = true; body.add(tank);
+  box(0.9, 0.15, 1.6, M.darkSteel, 0, 0.35, 0.2, body);
+  const fan = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.12, 8, 20), mat(0x2f6b8f, 0.4, 0.4)); fan.position.set(0, 0.95, -0.8); body.add(fan);
+  for (const s of [-1, 1]) { const w = wheel(0.35, 0.22, false); w.position.set(s * 0.6, 0.35, 0.1); body.add(w); }
+  g.userData = { body, workY: 0, raiseY: 0.05, wheels: [] }; return g;
+}
+export function vineTrimmer() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const c = mat(0x2f6b8f, 0.4, 0.4);
+  box(0.25, 0.25, 0.6, c, 0, 1.1, 0.5, body);
+  box(2.6, 0.12, 0.12, c, 0, 2.1, 0, body);
+  for (const s of [-1, 1]) { box(0.1, 1.6, 0.12, c, s * 1.25, 1.3, 0, body); box(0.04, 1.5, 0.3, M.steel, s * 1.12, 1.3, 0, body); }
+  box(2.3, 0.05, 0.3, M.steel, 0, 2.0, 0, body);
+  g.userData = { body, workY: 0, raiseY: 0.2, wheels: [] }; return g;
+}
+
+// ---------------- Gebäude: Sägewerk, Weinkellerei ----------------
+export function sawmill() {
+  const g = new THREE.Group(); const wood = mat(0x7a5432, 0.9), steel = mat(0x8a8d90, 0.5, 0.6);
+  box(36, 0.2, 24, mat(0x8d8d88, 0.95), 0, 0.1, 0, g);
+  box(24, 7, 12, wood, -4, 3.5, 4, g);
+  const r = gableRoof(24, 12, 2.2, 0.6, mat(0x5b5b5b, 0.6, 0.4)); r.position.set(-4, 7, 4); g.add(r);
+  box(14, 0.8, 3, steel, 6, 1.2, -6, g); // Förderband
+  const chimney = cyl(0.5, 0.6, 14, steel, 12, g); chimney.position.set(-14, 7, 8);
+  for (let i = 0; i < 4; i++) { const p = logPile(); p.position.set(10 + (i % 2) * 5, 0, 2 + Math.floor(i / 2) * 6); g.add(p); }
+  return g;
+}
+export function winery() {
+  const g = new THREE.Group();
+  const h = house(0xf3e9c8, 0x7d3423, 24, 18, 6); g.add(h);
+  for (let i = 0; i < 4; i++) { const t = cyl(1.2, 1.2, 5.5, mat(0xc9ccd0, 0.25, 0.85), 16, g); t.position.set(-9 + i * 3.2, 2.75, 11.5); }
+  for (let i = 0; i < 6; i++) { const b = cyl(0.55, 0.55, 1.1, mat(0x6b4526, 0.8), 12, g); b.rotation.x = Math.PI / 2; b.position.set(4 + (i % 3) * 1.3, 0.55 + Math.floor(i / 3) * 1.05, 11); }
   return g;
 }

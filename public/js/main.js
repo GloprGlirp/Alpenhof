@@ -2,10 +2,11 @@ import * as THREE from '/vendor/three.module.js';
 import { io } from '/socket.io/socket.io.esm.min.js';
 import {
   FIELDS, VDEF, ZONES, BLOCKERS, S, STATE_NAMES, PRICES, CELL, ROADS, WORLD_BOUND,
-  fieldAt, cellsUnderTool, fmtMoney, sampleRoad,
+  DRIVABLE, MOUNTED, TOWED, SHOP_CATS, FORESTS, VINEYARDS, VINE_STATES, VINE_READY, VINE_ROW, TREES,
+  fieldAt, cellsUnderTool, fmtMoney, sampleRoad, forestAt, forestArea, vineAt, vineArea, vineCellsUnderTool,
 } from '/shared/config.js';
 import * as Mdl from './models.js';
-import { buildWorld, buildEnv, buildScenery, FieldView, cows } from './world.js';
+import { buildWorld, buildEnv, buildScenery, FieldView, ForestView, PileView, VineyardView, cows } from './world.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
@@ -53,7 +54,8 @@ function joinRoom(code) {
 
 // ---------------------------------------------------------------- Szene
 let renderer, scene, camera, sunLight, hemiLight;
-const fields = new Map(), vehicles = new Map(), others = new Map();
+const fields = new Map(), vehicles = new Map(), others = new Map(), vineyards = new Map();
+let forest, piles, forestOwners = {};
 const me = { id: null, x: 0, z: 0, rot: 0, vid: null, obj: null, walk: 0 };
 const drive = { speed: 0, steer: 0, fuelEmpty: false };
 let econ = { hofMoney: 0, players: [], price: PRICES.wheatBase }, gameMin = 360, roomCode = '';
@@ -72,6 +74,8 @@ function startGame(res) {
   camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.2, 4000);
   const w = buildWorld(scene); sunLight = w.sun; hemiLight = w.hemi; buildEnv(renderer, scene); buildScenery(scene);
   for (const f of FIELDS) fields.set(f.id, new FieldView(scene, f));
+  for (const v of VINEYARDS) vineyards.set(v.id, new VineyardView(scene, v));
+  forest = new ForestView(scene); piles = new PileView(scene);
   applyState(res.state);
   me.x = res.spawn.x; me.z = res.spawn.z; me.rot = Math.PI;
   me.obj = Mdl.farmer(0x2a4f8a); scene.add(me.obj);
@@ -85,6 +89,8 @@ function applyState(st) {
   gameMin = st.gameMin;
   for (const [fid, f] of Object.entries(st.fields)) fields.get(+fid)?.setAll(f.cells, f.owner);
   for (const v of st.vehicles) upsertVehicle(v, true);
+  forestOwners = st.forests; for (const id of st.felled) forest.set(id, true); piles.set(st.piles);
+  for (const [id, v] of Object.entries(st.vineyards)) vineyards.get(+id)?.setAll(v);
   econ = st.econ; renderEcon();
 }
 
@@ -92,11 +98,18 @@ function makeVehicleObj(type) {
   const def = VDEF[type];
   let o;
   switch (def.kind) {
-    case 'tractor': return Mdl.tractor(def.color, def.scale);
+    case 'tractor': return Mdl.tractor(def.color, def.scale, def.variant);
     case 'combine': return Mdl.combine();
-    case 'plough': o = Mdl.plough(); break;
+    case 'harvester': return Mdl.harvester();
+    case 'forwarder': return Mdl.forwarder();
+    case 'grapeharvester': return Mdl.grapeHarvester();
+    case 'plough': o = def.model === 'cultivator' ? Mdl.cultivator() : Mdl.plough(); break;
     case 'drill': o = Mdl.drill(); break;
     case 'trailer': o = Mdl.trailer(); break;
+    case 'woodtrailer': o = Mdl.woodtrailer(); break;
+    case 'vinemulch': o = Mdl.vineMulcher(); break;
+    case 'vinespray': o = Mdl.vineSprayer(); break;
+    case 'vinetrim': o = Mdl.vineTrimmer(); break;
   }
   if (def.scale) o.scale.set(...def.scale);
   return o;
@@ -109,9 +122,10 @@ function upsertVehicle(s, snapPose) {
   }
   const mine = me.vid && (s.id === me.vid || s.attachedTo === me.vid);
   if (!mine || snapPose) { v.tx = s.x; v.tz = s.z; v.trot = s.rot; if (snapPose) { v.x = s.x; v.z = s.z; v.rot = s.rot; } }
-  if (v.type === 'combine' && s.grain < v.lastGrain - 1) v.pipeT = 3;
+  if (['combine', 'grapeharvester'].includes(v.def.kind) && s.grain < v.lastGrain - 1) v.pipeT = 3;
+  if (['forwarder', 'woodtrailer'].includes(v.def.kind) && s.grain > v.lastGrain + 0.05) v.craneT = 2.2;
   v.lastGrain = s.grain;
-  Object.assign(v, { owner: s.owner, fuel: s.fuel, fill: s.fill, grain: s.grain, attached: s.attached, attachedTo: s.attachedTo, lowered: s.lowered, driver: s.driver, tip: s.tip });
+  Object.assign(v, { owner: s.owner, ctype: s.ctype, fuel: s.fuel, fill: s.fill, grain: s.grain, attached: s.attached, attachedTo: s.attachedTo, lowered: s.lowered, driver: s.driver, tip: s.tip });
   return v;
 }
 
@@ -132,6 +146,15 @@ sock.on('snap', (d) => {
 sock.on('left', (d) => { const o = others.get(d.id); if (o) { scene.remove(o.obj); others.delete(d.id); } });
 sock.on('field', (d) => { fields.get(d.fid)?.setAll(d.cells, d.owner); if (shopOpen()) renderShop(); });
 sock.on('cells', (d) => fields.get(d.fid)?.setCells(d.idx, d.s));
+sock.on('trees', (d) => {
+  for (const id of d.felled || []) forest.set(id, true);
+  for (const id of d.regrow || []) forest.set(id, false);
+  if (d.by && vehicles.get(d.by)) { const v = vehicles.get(d.by), t = TREES[d.felled[0]]; v.craneT = 3; v.craneTarget = Math.atan2(t.x - v.x, t.z - v.z) - v.rot; }
+});
+sock.on('piles', (d) => piles.set(d));
+sock.on('vineyard', (d) => vineyards.get(d.vy)?.setAll(d));
+sock.on('vcells', (d) => vineyards.get(d.vy)?.setCells(d.idx, d.s, d.b));
+sock.on('land', (d) => { forestOwners = d.forests; for (const [id, v] of Object.entries(d.vineyards)) { const vv = vineyards.get(+id); if (vv) vv.owner = v.owner; } if (shopOpen()) renderShop(); });
 sock.on('econ', (d) => { econ = d; renderEcon(); if (shopOpen()) renderShop(); });
 sock.on('toast', (d) => toast(d.msg));
 sock.on('chat', (d) => { const line = el('div'); line.append(el('b', d.from + ': '), el('span', d.text)); $('chatLog').append(line); while ($('chatLog').children.length > 8) $('chatLog').firstChild.remove(); setTimeout(() => line.remove(), 60000); });
@@ -164,6 +187,8 @@ function setupInput() {
     else if (k === 'u' && me.vid) sock.emit('unload', {});
     else if (k === 'k' && me.vid) sock.emit('sell', {});
     else if (k === 'r' && me.vid) sock.emit('refill', {});
+    else if (k === 'f' && me.vid) forestAction();
+    else if (k === 'f' && !me.vid) { const t = forest.near(me.x, me.z, 3.8)[0]; if (t) { sock.emit('fell', { tid: t.id }); toast('Motorsäge läuft…'); } }
     else if (k === 'b') buyCurrentField('me');
     else if (k === 'g') deposit();
     else if (k === 'h') $('help').classList.toggle('hidden');
@@ -191,8 +216,8 @@ function closeChat() { chatOpen = false; $('chatIn').value = ''; $('chatIn').blu
 function nearestEnterable() {
   let best = null, bd = 1e9;
   for (const v of vehicles.values()) {
-    if (!['tractor', 'combine'].includes(v.def.kind) || v.driver || (v.owner !== 'hof' && v.owner !== me.id)) continue;
-    const d = Math.hypot(v.x - me.x, v.z - me.z); const lim = v.def.kind === 'combine' ? 6 : 4.5;
+    if (!DRIVABLE.includes(v.def.kind) || v.driver || (v.owner !== 'hof' && v.owner !== me.id)) continue;
+    const d = Math.hypot(v.x - me.x, v.z - me.z); const lim = v.def.kind === 'tractor' ? 4.5 : 6;
     if (d < lim && d < bd) { bd = d; best = v; }
   }
   return best;
@@ -204,9 +229,17 @@ function toggleVehicle() {
     const v = nearestEnterable(); if (!v) return;
     sock.emit('enter', { vid: v.id }, (r) => {
       if (!r?.ok) return; me.vid = v.id; drive.speed = 0; drive.steer = 0; drive.fuelEmpty = false; me.obj.visible = false;
-      cam.dist = v.def.kind === 'combine' ? 20 : 13; cam.yaw = v.rot; cam.pitch = 0.35;
+      cam.dist = v.def.kind === 'tractor' ? 13 : 20; cam.yaw = v.rot; cam.pitch = 0.35;
     });
   }
+}
+function forestAction() {
+  const v = vehicles.get(me.vid);
+  if (v.def.kind === 'harvester') {
+    const t = forest.near(v.x, v.z, v.def.reach).sort((a, b) => Math.hypot(a.x - v.x, a.z - v.z) - Math.hypot(b.x - v.x, b.z - v.z))[0];
+    if (!t) return toast('Kein Baum in Kranreichweite (11 m)');
+    sock.emit('fell', { tid: t.id });
+  } else sock.emit('loadWood', {});
 }
 function currentField() { const p = me.vid ? vehicles.get(me.vid) : me; return fieldAt(p.x, p.z); }
 function buyCurrentField(from) {
@@ -225,13 +258,14 @@ function deposit() {
 const fwd = (r) => ({ x: Math.sin(r), z: Math.cos(r) });
 function collides(x, z, rad) {
   if (Math.abs(x) > WORLD_BOUND || Math.abs(z) > WORLD_BOUND) return true;
+  if (forest) for (const t of forest.near(x, z, rad + 0.6)) if (Math.hypot(t.x - x, t.z - z) < rad + 0.35) return true;
   for (const b of BLOCKERS) { const cx = Math.max(b.x - b.hw, Math.min(x, b.x + b.hw)), cz = Math.max(b.z - b.hd, Math.min(z, b.z + b.hd)); if (Math.hypot(x - cx, z - cz) < rad) return true; }
   return false;
 }
 function toolOf(v) {
-  if (v.def.kind === 'combine') return v.lowered ? { kind: 'combine', def: v.def, src: v } : null;
+  if (['combine', 'grapeharvester'].includes(v.def.kind)) return v.lowered ? { kind: v.def.kind, def: v.def, src: v } : null;
   const a = v.attached && vehicles.get(v.attached);
-  if (a && a.lowered && ['plough', 'drill'].includes(a.def.kind)) return { kind: a.def.kind, def: a.def, src: a };
+  if (a && a.lowered && MOUNTED.includes(a.def.kind)) return { kind: a.def.kind, def: a.def, src: a };
   return null;
 }
 function simulate(dt) {
@@ -239,7 +273,7 @@ function simulate(dt) {
     const v = vehicles.get(me.vid), def = v.def;
     const thr = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
     const tool = toolOf(v);
-    const maxF = tool ? tool.def.workSpeed : def.maxSpeed, acc = def.kind === 'combine' ? 1.4 : 2.4;
+    const maxF = tool ? tool.def.workSpeed : def.maxSpeed, acc = def.kind === 'tractor' ? 2.4 : 1.4;
     if (drive.fuelEmpty && v.fuel <= 0) drive.speed *= 0.9;
     else if (thr > 0) drive.speed = drive.speed < 0 ? Math.min(0, drive.speed + 7 * dt) : Math.min(maxF, drive.speed + acc * dt);
     else if (thr < 0) drive.speed = drive.speed > 0.1 ? Math.max(0, drive.speed - 7 * dt) : Math.max(-4, drive.speed - acc * dt);
@@ -259,7 +293,7 @@ function simulate(dt) {
     const a = v.attached && vehicles.get(v.attached);
     if (a) {
       const ff = fwd(v.rot), hx = v.x - ff.x * def.len / 2, hz = v.z - ff.z * def.len / 2;
-      if (a.def.kind === 'trailer') {
+      if (TOWED.includes(a.def.kind)) {
         const dx = hx - a.x, dz = hz - a.z, l = Math.hypot(dx, dz) || 1;
         a.x = hx - dx / l * a.def.len / 2; a.z = hz - dz / l * a.def.len / 2; a.rot = Math.atan2(dx, dz);
       } else { a.rot = v.rot; a.x = hx - ff.x * (a.def.len / 2 + 0.1); a.z = hz - ff.z * (a.def.len / 2 + 0.1); }
@@ -294,6 +328,14 @@ function netTick(dt) {
     const v = vehicles.get(me.vid), tool = toolOf(v); if (!tool || Math.abs(drive.speed) < 0.3) return;
     let tx = tool.src.x, tz = tool.src.z;
     if (tool.kind === 'combine') { const f = fwd(v.rot); tx += f.x * 4.6; tz += f.z * 4.6; }
+    if (['vinemulch', 'vinespray', 'vinetrim', 'grapeharvester'].includes(tool.kind)) {
+      const vy = vineAt(tx, tz); if (!vy) return; const vv = vineyards.get(vy.id);
+      const ok = (i) => { const st = vv.cells[i], b = vv.bonus[i]; return tool.kind === 'vinemulch' ? st === 0 : tool.kind === 'vinespray' ? st >= 1 && st < VINE_READY && !(b & 1) : tool.kind === 'vinetrim' ? st >= 2 && st < VINE_READY && !(b & 2) : st === VINE_READY; };
+      const cells = vineCellsUnderTool(vy, tx, tz, tool.src.rot, tool.def.workWidth).filter(ok).slice(0, 60);
+      if (cells.length) sock.emit('vwork', { vy: vy.id, cells });
+      return;
+    }
+    if (!['plough', 'drill', 'combine'].includes(tool.kind)) return;
     const f = fieldAt(tx, tz); if (!f) return;
     const fv = fields.get(f.id);
     const need = tool.kind === 'plough' ? S.STUBBLE : tool.kind === 'drill' ? S.PLOUGHED : S.READY;
@@ -303,6 +345,7 @@ function netTick(dt) {
 }
 
 // ---------------------------------------------------------------- Darstellung
+const wheatMat = Mdl.mat(0xd8b24a, 0.95), grapeMat = Mdl.mat(0x4a1f4f, 0.7);
 const lerpAng = (a, b, t) => { let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return a + d * t; };
 function animateVehicles(dt) {
   const t = Math.min(1, dt * 10);
@@ -318,8 +361,14 @@ function animateVehicles(dt) {
     if (ud.steeringWheel) ud.steeringWheel.rotation.z = -v.steer * 3;
     if (ud.body && ud.workY !== undefined) { const ty = v.lowered ? ud.workY : (v.attachedTo ? ud.raiseY : 0); ud.body.position.y += (ty - ud.body.position.y) * Math.min(1, dt * 4); }
     if (ud.fill) { const fr = Math.max(0.02, (v.fill || 0) / v.def.seedCap); ud.fill.scale.y = 1; ud.fill.position.y = 0.85 + fr * 0.85; }
-    if (ud.load) { const fr = (v.grain || 0) / v.def.cap; ud.load.visible = fr > 0.002; ud.load.scale.y = Math.max(0.02, fr); ud.load.position.y = 0.1 + fr * 0.6; }
+    if (ud.logs) Mdl.setLogLoad(ud.logs, v.grain || 0);
+    if (ud.crane) { v.craneT = Math.max(0, (v.craneT || 0) - dt); const cr = ud.crane, act = v.craneT > 0, base = v.def.kind === 'harvester' ? 0 : Math.PI;
+      const ty = act ? (v.def.kind === 'harvester' ? (v.craneTarget || 0) : base + Math.sin(performance.now() / 400) * 0.8) : base;
+      cr.base.rotation.y += (ty - cr.base.rotation.y) * Math.min(1, dt * 3); cr.boom.rotation.x += ((act ? -0.2 : -0.5) - cr.boom.rotation.x) * Math.min(1, dt * 3); }
+    if (ud.shaker) { ud.shaker.position.x = v.lowered && Math.abs(v.x - (v.lx ?? v.x)) + Math.abs(v.z - (v.lz ?? v.z)) > 0.001 ? Math.sin(performance.now() / 30) * 0.05 : 0; v.lx = v.x; v.lz = v.z; }
+    if (ud.load) { const fr = (v.grain || 0) / v.def.cap; ud.load.material = v.ctype === 'grapes' ? grapeMat : wheatMat; ud.load.visible = fr > 0.002; ud.load.scale.y = Math.max(0.02, fr); ud.load.position.y = 0.1 + fr * 0.6; }
     if (ud.tip) { const target = v.tip > 0 ? -0.55 : 0; ud.tip.rotation.x += (target - ud.tip.rotation.x) * Math.min(1, dt * 2); ud.gate.rotation.x = ud.tip.rotation.x < -0.2 ? 0.9 : 0; }
+    if (ud.pipe === undefined && v.pipeT) v.pipeT = Math.max(0, v.pipeT - dt);
     if (ud.header) { const ty = v.lowered ? 0.45 : 1.0; ud.header.position.y += (ty - ud.header.position.y) * Math.min(1, dt * 3); if (v.lowered) ud.reel.rotation.x -= dt * 3; }
     if (ud.pipe) { v.pipeT = Math.max(0, v.pipeT - dt); const ty = v.pipeT > 0 ? -Math.PI / 2 : 0; ud.pipe.rotation.y += (ty - ud.pipe.rotation.y) * Math.min(1, dt * 3); }
     if (ud.beacon) ud.beacon.material.emissiveIntensity = v.driver ? 0.5 + Math.abs(Math.sin(performance.now() / 180)) : 0.1;
@@ -359,7 +408,7 @@ const shopOpen = () => !$('shop').classList.contains('hidden');
 function renderEcon() {
   $('hofMoney').textContent = fmtMoney(econ.hofMoney);
   const mine = econ.players.find((p) => p.id === me.id); $('myMoney').textContent = fmtMoney(mine?.money ?? 0);
-  $('price').textContent = Math.round(econ.price * 1000) + ' €/t';
+  $('price').textContent = `${Math.round(econ.price * 1000)} €/t · Trauben ${(econ.grapes ?? PRICES.grapesPerKg).toFixed(2).replace('.', ',')} €/kg · Holz ${Math.round(econ.wood ?? PRICES.woodPerFm)} €/fm³`;
   const box = $('players'); box.replaceChildren(el('b', 'Spieler (alle mit Konto)'));
   const online = new Set([me.id, ...others.keys()]);
   for (const p of econ.players) { const r = el('div'); r.append(el('span', (online.has(p.id) ? '● ' : '○ ') + p.name), el('span', fmtMoney(p.money), 'muted')); box.append(r); }
@@ -378,10 +427,13 @@ function updateHud(dt) {
     vb.classList.remove('hidden'); vb.replaceChildren(el('b', v.def.name), el('div', v.owner === 'hof' ? 'Hof-Fahrzeug' : 'Privat', 'muted'), el('div', Math.abs(Math.round(drive.speed * 3.6)) + ' km/h', 'big'));
     vb.append(el('div', `Diesel ${Math.round(v.fuel)} / ${v.def.fuelCap} l`), bar(v.fuel / v.def.fuelCap, 'fuel'));
     if (v.def.kind === 'combine') vb.append(el('div', `Korntank ${Math.round(v.grain)} / ${v.def.tankCap} kg · Schneidwerk ${v.lowered ? 'EIN' : 'aus'}`), bar(v.grain / v.def.tankCap));
+    if (v.def.kind === 'grapeharvester') vb.append(el('div', `Traubenbunker ${Math.round(v.grain)} / ${v.def.tankCap} kg · Ernte ${v.lowered ? 'EIN' : 'aus'}`), bar(v.grain / v.def.tankCap));
+    if (v.def.kind === 'forwarder') vb.append(el('div', `Holz ${v.grain.toFixed(1)} / ${v.def.cap} fm³`), bar(v.grain / v.def.cap));
     if (a) {
       vb.append(el('div', `↳ ${a.def.name}${a.def.kind !== 'trailer' ? ' · ' + (a.lowered ? 'abgesenkt' : 'angehoben') : ''}`));
       if (a.def.kind === 'drill') vb.append(el('div', `Saatgut ${Math.round(a.fill)} / ${a.def.seedCap} kg`), bar(a.fill / a.def.seedCap));
-      if (a.def.kind === 'trailer') vb.append(el('div', `Ladung ${Math.round(a.grain)} / ${a.def.cap} kg Weizen`), bar(a.grain / a.def.cap));
+      if (a.def.kind === 'trailer') vb.append(el('div', `Ladung ${Math.round(a.grain)} / ${a.def.cap} kg ${a.ctype === 'grapes' ? 'Trauben' : a.grain > 0 ? 'Weizen' : ''}`), bar(a.grain / a.def.cap));
+      if (a.def.kind === 'woodtrailer') vb.append(el('div', `Holz ${a.grain.toFixed(1)} / ${a.def.cap} fm³`), bar(a.grain / a.def.cap));
     }
     const tool = toolOf(v); if (tool) vb.append(el('div', `Arbeitsgeschwindigkeit max. ${Math.round(tool.def.workSpeed * 3.6)} km/h`, 'muted'));
   } else vb.classList.add('hidden');
@@ -396,18 +448,37 @@ function updateHud(dt) {
       const row = el('div', null, 'btnrow'); const b1 = el('button', 'Privat kaufen (B)'), b2 = el('button', 'Für Hof kaufen', 'secondary');
       b1.onclick = () => buyCurrentField('me'); b2.onclick = () => buyCurrentField('hof'); row.append(b1, b2); fb.append(row);
     }
-  } else fb.classList.add('hidden');
+  } else {
+    const p = me.vid ? vehicles.get(me.vid) : me, vy = vineAt(p.x, p.z), fo = forestAt(p.x, p.z);
+    const ownerOf = (o) => (o === 'hof' ? 'Hof (gemeinsam)' : o ? (econ.players.find((x) => x.id === o)?.name || 'privat') + (o === me.id ? ' (du)' : '') : 'zu verkaufen – Händler (L)');
+    if (vy) {
+      const vv = vineyards.get(vy.id), st = vv.stats(); fb.classList.remove('hidden');
+      fb.replaceChildren(el('b', `Weingarten ${vy.name} · ${(vineArea(vy) / 10000).toLocaleString('de-AT', { maximumFractionDigits: 2 })} ha`), el('div', 'Besitzer: ' + ownerOf(vv.owner)));
+      st.forEach((c, i) => { if (c) fb.append(el('div', `${VINE_STATES[i]}: ${Math.round(c / vv.n * 100)} %`, 'muted')); });
+      fb.append(el('div', 'Gelesen → Rebmulcher · Pflege: Sprühgerät/Laubschneider · Lesereif → Vollernter', 'muted'));
+    } else if (fo) {
+      fb.classList.remove('hidden'); fb.replaceChildren(el('b', `${fo.name} · ${(forestArea(fo) / 10000).toLocaleString('de-AT', { maximumFractionDigits: 1 })} ha`), el('div', 'Besitzer: ' + ownerOf(forestOwners[fo.id]?.owner)));
+      fb.append(el('div', 'Harvester: F = Baum fällen · Forwarder/Rückewagen: F = Holz laden', 'muted'));
+    } else fb.classList.add('hidden');
+  }
   // Hinweise
   const hints = [];
-  if (!me.vid) { const n = nearestEnterable(); if (n) hints.push(`E – Einsteigen: ${n.def.name}`); }
+  if (!me.vid) { const n = nearestEnterable(); if (n) hints.push(`E – Einsteigen: ${n.def.name}`); if (forest.near(me.x, me.z, 3.8).length) hints.push('F – Baum mit der Motorsäge fällen'); }
   else {
     const v = vehicles.get(me.vid), a = v.attached && vehicles.get(v.attached);
     const z1 = ZONES.farmRefill, z2 = ZONES.grainSell;
     if (Math.hypot(v.x - z1.x, v.z - z1.z) < z1.r + 3) hints.push('R – Tanken / Saatgut füllen');
     if (v.def.kind === 'tractor' && !a) hints.push('Q – Gerät ankoppeln (rückwärts heran)');
-    if (a && a.def.kind === 'trailer' && Math.hypot(a.x - z2.x, a.z - z2.z) < z2.r + 4 && a.grain > 0) hints.push('K – Abkippen & verkaufen');
-    if (a && a.def.kind !== 'trailer') hints.push(`V – ${a.lowered ? 'Anheben' : 'Absenken'}`);
-    if (v.def.kind === 'combine') { hints.push(`V – Schneidwerk ${v.lowered ? 'aus' : 'ein'}`); if (v.grain > 0) hints.push('U – Überladen (Anhänger links)'); }
+    const carrier = v.def.kind === 'forwarder' ? v : a && TOWED.includes(a.def.kind) ? a : null;
+    if (carrier && carrier.grain > 0) {
+      const zn = carrier.ctype === 'wood' ? ZONES.sawmill : carrier.ctype === 'grapes' ? ZONES.winery : z2;
+      if (Math.hypot(carrier.x - zn.x, carrier.z - zn.z) < zn.r + 5) hints.push('K – Abladen & verkaufen'); else hints.push(`Verkauf: ${zn.name}`);
+    }
+    if (a && MOUNTED.includes(a.def.kind)) hints.push(`V – ${a.lowered ? 'Anheben' : 'Absenken'}`);
+    if (v.def.kind === 'combine') { hints.push(`V – Schneidwerk ${v.lowered ? 'aus' : 'ein'}`); if (v.grain > 0) hints.push('U – Überladen (Kipper links)'); }
+    if (v.def.kind === 'grapeharvester') { hints.push(`V – Ernte ${v.lowered ? 'aus' : 'ein'}`); if (v.grain > 0) hints.push('U – Überladen (Kipper links)'); }
+    if (v.def.kind === 'harvester') hints.push('F – Baum fällen');
+    if (v.def.kind === 'forwarder' || (a && a.def.kind === 'woodtrailer')) hints.push('F – Holz laden');
     hints.push('E – Aussteigen');
   }
   $('prompt').textContent = hints.join('   ·   ');
@@ -422,6 +493,9 @@ function drawMap(cv, cx, cz, span) {
   const P = (wx, wz) => [W / 2 + (wx - cx) * k, W / 2 + (wz - cz) * k];
   x.fillStyle = '#4b6b33'; x.fillRect(0, 0, W, W);
   for (const r of ROADS) { x.strokeStyle = r.gravel ? '#9b8c6c' : '#3d3f42'; x.lineWidth = Math.max(r.gravel ? 1.5 : 2.5, r.w * k); x.lineJoin = 'round'; x.beginPath(); sampleRoad(r, 3).forEach(([a, b], i) => { const [px, py] = P(a, b); i ? x.lineTo(px, py) : x.moveTo(px, py); }); x.stroke(); }
+  for (const f of FORESTS) { const [a, b] = P(f.x0, f.z0), [c, d] = P(f.x1, f.z1); x.fillStyle = '#2c4a26'; x.fillRect(a, b, c - a, d - b); x.strokeStyle = ownerColor(forestOwners[f.id]?.owner); x.lineWidth = 1.5; if (!forestOwners[f.id]?.owner) x.setLineDash([4, 3]); x.strokeRect(a, b, c - a, d - b); x.setLineDash([]); if (W > 400) { x.fillStyle = '#cfe3a8'; x.font = 'bold 12px system-ui'; x.textAlign = 'center'; x.fillText('Wald ' + f.id, (a + c) / 2, (b + d) / 2); } }
+  for (const v of VINEYARDS) { const [a, b] = P(v.x0 - 1.3, v.z0), [c, d] = P(v.x0 + v.rows * VINE_ROW, v.z0 + v.len); x.fillStyle = '#6a7d3a'; x.fillRect(a, b, c - a, d - b); x.strokeStyle = ownerColor(vineyards.get(v.id).owner); x.lineWidth = 1.5; if (!vineyards.get(v.id).owner) x.setLineDash([4, 3]); x.strokeRect(a, b, c - a, d - b); x.setLineDash([]); }
+  for (const p of piles.list) { const [a, b] = P(p.x, p.z); x.fillStyle = '#c9a36f'; x.fillRect(a - 2, b - 2, 4, 4); }
   for (const f of FIELDS) {
     const fv = fields.get(f.id), st = fv.stats(); let best = 0; st.forEach((c, i) => { if (c > st[best]) best = i; });
     x.save(); const [px, py] = P(f.x, f.z); x.translate(px, py); x.rotate(f.rot);
@@ -429,7 +503,7 @@ function drawMap(cv, cx, cz, span) {
     x.strokeStyle = ownerColor(fv.owner); x.lineWidth = 2; if (!fv.owner) x.setLineDash([4, 3]); x.strokeRect(-f.w / 2 * k, -f.d / 2 * k, f.w * k, f.d * k); x.setLineDash([]);
     x.fillStyle = '#fff'; x.font = `bold ${Math.max(10, 14 * W / 900 * 2)}px system-ui`; x.textAlign = 'center'; x.fillText(String(f.id), 0, 5); x.restore();
   }
-  for (const [key, z] of Object.entries(ZONES)) { const [px, py] = P(z.x, z.z); x.fillStyle = key === 'dealer' ? '#c98bff' : key === 'grainSell' ? '#ffd24a' : '#5ad1ff'; x.beginPath(); x.arc(px, py, 5, 0, 7); x.fill(); if (W > 400) { x.fillStyle = '#fff'; x.font = 'bold 13px system-ui'; x.textAlign = 'left'; x.fillText(z.name, px + 8, py + 4); } }
+  for (const [key, z] of Object.entries(ZONES)) { const [px, py] = P(z.x, z.z); x.fillStyle = key === 'dealer' ? '#c98bff' : key === 'grainSell' ? '#ffd24a' : key === 'sawmill' ? '#e0a060' : key === 'winery' ? '#d070c0' : '#5ad1ff'; x.beginPath(); x.arc(px, py, 5, 0, 7); x.fill(); if (W > 400) { x.fillStyle = '#fff'; x.font = 'bold 13px system-ui'; x.textAlign = 'left'; x.fillText(z.name, px + 8, py + 4); } }
   for (const v of vehicles.values()) { const [px, py] = P(v.x, v.z); x.fillStyle = v.def.kind === 'combine' ? '#c4e04a' : ['tractor'].includes(v.def.kind) ? '#e8e8e8' : '#999'; x.fillRect(px - 2.5, py - 2.5, 5, 5); }
   for (const o of others.values()) { const [px, py] = P(o.x, o.z); x.fillStyle = '#ff7b5a'; x.beginPath(); x.arc(px, py, 4, 0, 7); x.fill(); }
   const [mx, my] = P(me.x, me.z); x.fillStyle = '#fff'; x.save(); x.translate(mx, my); x.rotate(-(me.vid ? vehicles.get(me.vid).rot : me.rot) + Math.PI);
@@ -442,7 +516,7 @@ function toggleInvite() {
   const p = $('invite'); p.classList.toggle('hidden'); $('shop').classList.add('hidden');
   $('inviteCode').textContent = roomCode; $('inviteLink').value = inviteLink();
 }
-let shopTab = 'vehicles';
+let shopTab = 'Traktoren';
 function toggleShop() { $('shop').classList.toggle('hidden'); $('invite').classList.add('hidden'); renderShop(); }
 function renderShop() {
   const list = $('shopList'); list.replaceChildren();
@@ -456,23 +530,40 @@ function renderShop() {
     const b2 = el('button', 'Hofkasse', 'secondary'); b2.disabled = econ.hofMoney < price; b2.onclick = onHof;
     btns.append(b1, b2); row.append(txt, btns); list.append(row);
   };
-  if (shopTab === 'vehicles') {
+  if (shopTab !== 'land') {
+    const tabsHere = SHOP_CATS.includes(shopTab) ? shopTab : SHOP_CATS[0];
     for (const [type, d] of Object.entries(VDEF)) {
-      const info = d.kind === 'tractor' ? `${d.power} PS · ${d.fuelCap} l Tank · max. ${Math.round(d.maxSpeed * 3.6)} km/h`
-        : d.kind === 'combine' ? `${d.workWidth} m Schneidwerk · ${d.tankCap / 1000} t Korntank`
-        : d.kind === 'trailer' ? `${d.cap / 1000} t Nutzlast`
-        : `${String(d.workWidth).replace(".", ",")} m Arbeitsbreite · braucht ${d.minPower} PS${d.seedCap ? ` · ${d.seedCap} kg Saatgut` : ''}`;
+      if (d.cat !== tabsHere) continue;
+      const ww = d.workWidth ? String(d.workWidth).replace('.', ',') + ' m' : '';
+      const info = d.kind === 'tractor' ? `${d.power} PS · ${d.fuelCap} l Tank · max. ${Math.round(d.maxSpeed * 3.6)} km/h${d.variant === 'narrow' ? ' · 1,4 m schmal, passt in die Rebzeilen' : d.variant === 'forest' ? ' · Forstschutz & Seilwinde' : ''}`
+        : d.kind === 'combine' ? `${ww} Schneidwerk · ${d.tankCap / 1000} t Korntank`
+        : d.kind === 'trailer' ? `${d.cap / 1000} t Nutzlast · Weizen oder Trauben`
+        : d.kind === 'harvester' ? `fällt Bäume bis ${d.reach} m Kranreichweite und legt Holzpolter ab`
+        : d.kind === 'forwarder' ? `${d.cap} fm³ Ladung · Kran ${d.reach} m · bringt Holz zum Sägewerk`
+        : d.kind === 'woodtrailer' ? `${d.cap} fm³ · Kran ${d.reach} m · braucht ${d.minPower} PS`
+        : d.kind === 'grapeharvester' ? `überfährt eine Rebzeile · ${d.tankCap / 1000} t Bunker · max. ${Math.round(d.workSpeed * 3.6)} km/h bei der Lese`
+        : `${ww} Arbeitsbreite · braucht ${d.minPower} PS${d.seedCap ? ` · ${d.seedCap} kg Saatgut` : ''}`;
       const buy = (from) => () => { if (confirm(`${d.name} für ${fmtMoney(d.price)} ${from === 'hof' ? 'aus der Hofkasse' : 'privat'} kaufen?`)) sock.emit('buyVehicle', { type, from }); };
       buyRow(d.name, info, d.price, buy('me'), buy('hof'));
     }
     list.append(el('p', 'Gekaufte Fahrzeuge stehen bei Landtechnik Hinterberger (lila Punkt auf der Karte) zur Abholung. Private Fahrzeuge kann nur der Besitzer fahren.', 'muted'));
   } else {
-    const free = FIELDS.filter((f) => !fields.get(f.id).owner);
-    if (!free.length) list.append(el('p', 'Alle Felder sind verkauft.', 'muted'));
-    for (const f of free) {
+    const ha = (m2) => (m2 / 10000).toLocaleString('de-AT', { maximumFractionDigits: 2 }) + ' ha';
+    const ask = (label, price, from, send) => () => { if (confirm(`${label} für ${fmtMoney(price)} ${from === 'hof' ? 'aus der Hofkasse' : 'privat'} kaufen?`)) send(); };
+    list.append(el('h3', 'Ackerland'));
+    for (const f of FIELDS.filter((f) => !fields.get(f.id).owner)) {
       const price = Math.round(f.w * f.d * PRICES.landPerM2), st = fields.get(f.id).stats(); let best = 0; st.forEach((c, i) => { if (c > st[best]) best = i; });
-      const buy = (from) => () => { if (confirm(`Feld ${f.id} (${(f.w * f.d / 10000).toLocaleString('de-AT', { maximumFractionDigits: 2 })} ha) für ${fmtMoney(price)} ${from === 'hof' ? 'aus der Hofkasse' : 'privat'} kaufen?`)) sock.emit('buyField', { fid: f.id, from }); };
-      buyRow(`Feld ${f.id}`, `${(f.w * f.d / 10000).toLocaleString('de-AT', { maximumFractionDigits: 2 })} ha · ${STATE_NAMES[best]}`, price, buy('me'), buy('hof'));
+      buyRow(`Feld ${f.id}`, `${ha(f.w * f.d)} · ${STATE_NAMES[best]}`, price, ask(`Feld ${f.id}`, price, 'me', () => sock.emit('buyField', { fid: f.id, from: 'me' })), ask(`Feld ${f.id}`, price, 'hof', () => sock.emit('buyField', { fid: f.id, from: 'hof' })));
+    }
+    list.append(el('h3', 'Wald (Holzrechte)'));
+    for (const f of FORESTS.filter((f) => !forestOwners[f.id]?.owner)) {
+      const price = Math.round(forestArea(f) * PRICES.forestPerM2), n = TREES.filter((t) => t.f === f.id).length;
+      buyRow(f.name, `${ha(forestArea(f))} · ~${n} Fichten`, price, ask(f.name, price, 'me', () => sock.emit('buyLand', { kind: 'forest', id: f.id, from: 'me' })), ask(f.name, price, 'hof', () => sock.emit('buyLand', { kind: 'forest', id: f.id, from: 'hof' })));
+    }
+    list.append(el('h3', 'Weingärten'));
+    for (const v of VINEYARDS.filter((v) => !vineyards.get(v.id).owner)) {
+      const price = Math.round(vineArea(v) * PRICES.vinePerM2), st = vineyards.get(v.id).stats(); let best = 0; st.forEach((c, i) => { if (c > st[best]) best = i; });
+      buyRow('Weingarten ' + v.name, `${ha(vineArea(v))} · ${v.rows} Zeilen · ${VINE_STATES[best]}`, price, ask(v.name, price, 'me', () => sock.emit('buyLand', { kind: 'vine', id: v.id, from: 'me' })), ask(v.name, price, 'hof', () => sock.emit('buyLand', { kind: 'vine', id: v.id, from: 'hof' })));
     }
   }
 }
@@ -492,6 +583,7 @@ function loop(now) {
   }
   for (const [i, c] of cows.entries()) c.userData.head.rotation.x = 0.35 + Math.sin(now / 900 + i) * 0.3;
   updateSky(); updateCamera(dt); updateHud(dt);
+  for (const vv of vineyards.values()) { const vis = Math.hypot(camera.position.x - vv.def.x0, camera.position.z - vv.def.z0) < 600; vv.hedge.visible = vv.grapes.visible = vis; }
   for (const fv of fields.values()) fv.crop.visible = Math.hypot(camera.position.x - fv.def.x, camera.position.z - fv.def.z) < 380 + Math.max(fv.def.w, fv.def.d) / 2;
   renderer.render(scene, camera);
   requestAnimationFrame(loop);

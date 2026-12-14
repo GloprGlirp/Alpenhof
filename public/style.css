@@ -58,7 +58,7 @@ body.doc { overflow: auto; height: auto; }
 
 button.small { font-size: 13px; padding: 5px 10px; margin-top: 0; }
 button:disabled { opacity: 0.4; cursor: not-allowed; }
-#topbar { align-items: center; pointer-events: auto; }
+#topbar { align-items: center; pointer-events: auto; flex-wrap: wrap; justify-content: center; gap: 6px 14px; white-space: normal; max-width: calc(100vw - 230px); font-size: 13px; }
 #invite, #shop { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); width: min(620px, 94vw); z-index: 4; }
 #shop { max-height: 76vh; display: flex; flex-direction: column; }
 #shopList { overflow: auto; }
@@ -72,3 +72,6 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .price { font-weight: 700; color: #ffd27a; margin-right: 4px; white-space: nowrap; }
 .code { font-size: 26px; font-weight: 800; letter-spacing: 3px; color: #ffd27a; margin-left: 8px; }
 .invite { background: rgba(108,154,58,0.25); padding: 8px 10px; border-radius: 8px; }
+
+.tabs { flex-wrap: wrap; }
+#shopList h3 { margin: 12px 0 4px; }

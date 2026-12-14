@@ -37,7 +37,7 @@
     <span id="clock">Tag 1 · 06:00</span>
     <span>Hofkasse: <b id="hofMoney">0 €</b></span>
     <span>Privat: <b id="myMoney">0 €</b></span>
-    <span>Weizen: <b id="price">–</b></span>
+    <span>Preise: <b id="price">–</b></span>
     <span>Raum: <b id="roomCode"></b></span>
     <button id="inviteBtn" class="small">Einladen (I)</button>
     <button id="shopBtn" class="small">Händler (L)</button>
@@ -51,7 +51,7 @@
   </div>
   <div id="shop" class="panel hidden">
     <div class="shopHead"><h3>Landtechnik Hinterberger &amp; Grundstücke</h3><button id="shopClose" class="secondary small">✕</button></div>
-    <div class="tabs"><button data-tab="vehicles" class="small">Fahrzeuge &amp; Geräte</button><button data-tab="fields" class="small">Felder kaufen</button></div>
+    <div class="tabs"><button data-tab="Traktoren" class="small">Traktoren</button><button data-tab="Ackerbau" class="small">Ackerbau</button><button data-tab="Forst" class="small">Forst</button><button data-tab="Weinbau" class="small">Weinbau</button><button data-tab="Transport" class="small">Transport</button><button data-tab="land" class="small">Grundstücke</button></div>
     <div id="shopList"></div>
   </div>
   <div id="players"></div>
@@ -70,8 +70,9 @@
       <tr><td>E</td><td>Ein-/Aussteigen</td></tr>
       <tr><td>Q</td><td>Gerät/Anhänger an-/abkoppeln (rückwärts ranfahren)</td></tr>
       <tr><td>V</td><td>Gerät absenken / Schneidwerk ein</td></tr>
-      <tr><td>U</td><td>Mähdrescher: auf Anhänger überladen</td></tr>
-      <tr><td>K</td><td>Anhänger in der Getreideannahme abkippen (verkaufen)</td></tr>
+      <tr><td>U</td><td>Mähdrescher / Traubenvollernter: auf Kipper überladen</td></tr>
+      <tr><td>K</td><td>Verkaufen: Weizen → Getreideannahme, Trauben → Weinkellerei, Holz → Sägewerk</td></tr>
+      <tr><td>F</td><td>Forst: Baum fällen (zu Fuß mit Motorsäge oder Harvester) / Holz laden (Forwarder, Rückewagen)</td></tr>
       <tr><td>R</td><td>An der Hof-Tankstelle tanken / Saatgut füllen</td></tr>
       <tr><td>B</td><td>Feld kaufen, auf dem du stehst</td></tr>
       <tr><td>G</td><td>Geld in die Hofkasse einzahlen</td></tr>
@@ -83,6 +84,8 @@
     </table>
     <h3>Ablauf Weizen</h3>
     <p>Stoppel <b>pflügen</b> (145-PS-Traktor + Pflug) → <b>säen</b> (Drillmaschine) → wachsen lassen (5 Stufen, je 6 Spielstunden) → <b>dreschen</b> (Mähdrescher) → auf Anhänger <b>überladen</b> → in der Getreideannahme <b>verkaufen</b>.</p>
+    <h3>Forst &amp; Weinbau</h3>
+    <p><b>Forst:</b> Harvester fällt Fichten (F) → Holzpolter → Forwarder oder Forsttraktor + Rückewagen lädt (F) → Sägewerk (K).<br><b>Wein:</b> Gelesen → Rebmulcher → wächst → Sprühgerät/Laubschneider für Mehrertrag → Traubenvollernter → Kipper → Weinkellerei (K).</p>
     <p class="muted">Hof-Felder darf jeder bearbeiten, Erlöse gehen in die Hofkasse. Private Felder nur der Besitzer, Erlöse aufs Privatkonto.</p>
   </div>
 </div>
