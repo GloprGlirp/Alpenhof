@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alpenhof – Landwirtschafts-Simulator (Prototyp)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"></div>
+
+<section id="lobby" class="panel">
+  <h1>Alpenhof <small>Prototyp 0.1</small></h1>
+  <p class="sub">Landwirtschaft in Österreich · Multiplayer im Browser</p>
+  <label>Dein Name <input id="name" maxlength="16" placeholder="z. B. Gloppy" autocomplete="off"></label>
+  <div class="row">
+    <div class="col">
+      <h3>Neuen Hof gründen</h3>
+      <label>Raumname <input id="roomName" maxlength="16" placeholder="Mein Hof"></label>
+      <label class="check"><input type="checkbox" id="public" checked> In der Raumliste anzeigen</label>
+      <button id="createBtn">Raum erstellen</button>
+    </div>
+    <div class="col">
+      <h3>Beitreten</h3>
+      <label>Raumcode <input id="code" maxlength="6" placeholder="ABC123" autocomplete="off"></label>
+      <button id="joinBtn">Beitreten</button>
+      <h3>Offene Räume</h3>
+      <ul id="roomList"><li class="muted">lädt …</li></ul>
+    </div>
+  </div>
+  <p id="lobbyErr" class="err"></p>
+  <p class="legal"><a href="datenschutz.html" target="_blank" rel="noopener">Datenschutz &amp; Nutzungsbedingungen</a></p>
+</section>
+
+<div id="hud" class="hidden">
+  <div id="topbar">
+    <span id="clock">Tag 1 · 06:00</span>
+    <span>Hofkasse: <b id="hofMoney">0 €</b></span>
+    <span>Privat: <b id="myMoney">0 €</b></span>
+    <span>Weizen: <b id="price">–</b></span>
+    <span>Raum: <b id="roomCode"></b></span>
+  </div>
+  <div id="players"></div>
+  <div id="vehicleBox" class="hidden"></div>
+  <div id="fieldBox" class="hidden"></div>
+  <div id="prompt"></div>
+  <div id="toasts"></div>
+  <canvas id="minimap" width="220" height="220"></canvas>
+  <div id="chat"><div id="chatLog"></div><input id="chatIn" maxlength="140" placeholder="T / Enter zum Chatten" class="hidden"></div>
+  <div id="help" class="panel hidden">
+    <h3>Steuerung</h3>
+    <table>
+      <tr><td>W A S D</td><td>Gehen / Fahren & Lenken</td></tr>
+      <tr><td>Shift</td><td>Sprinten</td></tr>
+      <tr><td>Maus ziehen / Rad</td><td>Kamera drehen / zoomen</td></tr>
+      <tr><td>E</td><td>Ein-/Aussteigen</td></tr>
+      <tr><td>Q</td><td>Gerät/Anhänger an-/abkoppeln (rückwärts ranfahren)</td></tr>
+      <tr><td>V</td><td>Gerät absenken / Schneidwerk ein</td></tr>
+      <tr><td>U</td><td>Mähdrescher: auf Anhänger überladen</td></tr>
+      <tr><td>K</td><td>Anhänger in der Getreideannahme abkippen (verkaufen)</td></tr>
+      <tr><td>R</td><td>An der Hof-Tankstelle tanken / Saatgut füllen</td></tr>
+      <tr><td>B</td><td>Feld kaufen (wenn du drauf stehst)</td></tr>
+      <tr><td>G</td><td>Geld in die Hofkasse einzahlen</td></tr>
+      <tr><td>M</td><td>Große Karte</td></tr>
+      <tr><td>T</td><td>Chat</td></tr>
+      <tr><td>H</td><td>Hilfe ein/aus</td></tr>
+    </table>
+    <h3>Ablauf Weizen</h3>
+    <p>Stoppel <b>pflügen</b> (145-PS-Traktor + Pflug) → <b>säen</b> (Drillmaschine) → wachsen lassen (5 Stufen, je 6 Spielstunden) → <b>dreschen</b> (Mähdrescher) → auf Anhänger <b>überladen</b> → in der Getreideannahme <b>verkaufen</b>.</p>
+    <p class="muted">Hof-Felder darf jeder bearbeiten, Erlöse gehen in die Hofkasse. Private Felder nur der Besitzer, Erlöse aufs Privatkonto.</p>
+  </div>
+</div>
+<div id="bigmap" class="hidden"><canvas id="bigmapC" width="900" height="900"></canvas></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

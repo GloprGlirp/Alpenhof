@@ -1,0 +1,48 @@
+# Alpenhof – Landwirtschafts-Simulator (Prototyp 0.1)
+
+Browser-Multiplayer-Landwirtschaftssimulation in Österreich (Three.js + Node.js/Socket.io).
+Arbeitstitel „Alpenhof", weil „Farming Simulator" eine geschützte Marke ist.
+
+## Starten
+```bash
+npm install
+npm start            # http://localhost:3000
+```
+
+## Was drin ist (Vertical Slice laut Asset-Dokument, Abschnitt 15)
+- **Räume**: Raum erstellen/beitreten per 6-stelligem Code, öffentliche Raumliste, max. 8 Spieler
+- **Speichern**: Spielstand pro Raum (Felder, Geld, Fahrzeuge, Uhrzeit) alle 15 s. Spieler bekommen beim Wiederkommen ihr Konto zurück (Schlüssel im localStorage)
+- **Besitz gemischt**: Hof-Felder + Hofkasse (gemeinsam) und private Felder + Privatkonto. Erlöse gehen an den Besitzer des Feldes, von dem das Korn stammt
+- **Realistischer Weizen-Kreislauf**: pflügen → säen → 5 Wachstumsstufen → dreschen → überladen → verkaufen
+- Echte Größenordnungen: 180 kg/ha Saatgut, ~7,5 t/ha Ertrag, ~220 €/t (täglich schwankend), Diesel nach Strecke und Last, Arbeitsgeschwindigkeiten (Pflug 12 km/h, Drille 15 km/h, Mähdrescher 9 km/h), Leistungsbedarf (6-Schar-Pflug braucht 120 PS, der 90-PS-Traktor schafft ihn nicht)
+- **Fahrzeuge**: Alpentrac 145, Alpentrac 90 Kompakt, Mähdrescher mit 6-m-Schneidwerk, 6-Schar-Pflug, 3-m-Drillmaschine, Tandem-Kipper 12 t (fiktive Marken)
+- **Map**: Hof mit Bauernhaus (Holzbalkon), Maschinenhalle, Silo, Kuhstall, Dorf mit Zwiebelturm-Kirche, Getreideannahme, Weingarten, Fichtenwald, Weide, Alpenpanorama, Tag/Nacht
+- Weinbau, Forst und Tierwirtschaft sind auf der Map schon da und als „Phase 2" markiert
+
+## Assets
+Alle Modelle sind derzeit **prozedurale Platzhalter** im Meter-Maßstab (public/js/models.js), aufgebaut wie im
+Asset-Dokument (getrennte Räder/Lenkung/Kippmulde/Schneidwerk mit Pivots). Echte GLB-Modelle aus Blender
+können später 1:1 statt der Funktionen `tractor()`, `trailer()` usw. geladen werden.
+
+## Hosting auf Render
+- Build: `npm install`, Start: `npm start`
+- Ohne `DATABASE_URL` wird in `./data` gespeichert → auf Render Free **nicht dauerhaft** (weg bei Neustart/Deploy)
+- Mit `DATABASE_URL` wird die Tabelle `alpenhof_rooms` angelegt. Du kannst dafür deine **bestehende** Render-Postgres
+  nutzen (eigene Tabelle, keine Konflikte mit anderen Projekten)
+- Optional `ALLOWED_ORIGINS=https://deine-domain.at` wenn die Seite über eine andere Domain läuft
+
+## Sicherheit (nach deiner Checkliste)
+- Server ist autoritativ: Geld, Preise, Füllstände, Feldzustände, Besitz werden nur serverseitig berechnet
+- Bewegungen werden auf Maximalgeschwindigkeit geprüft (kein Teleport), Arbeit nur in Werkzeugnähe und mit erlaubter Geschwindigkeit
+- Beträge: nur positive Ganzzahlen, keine negativen Einzahlungen; Feldkauf nur wenn frei und bezahlbar
+- Namen/Chat: Unicode-Normalisierung, Steuer-/Bidi-Zeichen entfernt, Längenlimit; Ausgabe nur per `textContent` (kein XSS)
+- WebSocket-Origin-Check, Rate-Limits pro Verbindung (Events, Arbeit, Chat, Beitreten) und für `/api/rooms`, 16-KB-Nachrichtenlimit
+- Spieler-Token per `crypto.randomBytes`, Raumcodes per `crypto.randomInt`; öffentliche Spieler-IDs getrennt vom geheimen Token
+- Strenge Content-Security-Policy, keine Inline-Skripte, keine Secrets im Client, `.env` in `.gitignore`
+- Datenschutz-/Nutzungsbedingungs-Vorlage unter `/datenschutz.html` (Betreiberdaten noch eintragen!)
+
+## Nächste Schritte (Vorschlag)
+1. Echtes GLB-Modell für den Mittelklasse-Traktor (Qualitätsstandard)
+2. Düngung + Grubber, weitere Kulturen (Mais, Gerste, Raps)
+3. Phase 2: Weinbau (Lese → Presse → Keller), Forst (Fällen, Rücken, Sägewerk), Kühe (Futter, Milch, Molkerei)
+4. Maschinenhändler (Fahrzeuge kaufen), Gelände mit Höhen

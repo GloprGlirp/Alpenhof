@@ -1,0 +1,363 @@
+// Prozedurale Platzhalter-Modelle im Meter-Maßstab (Blickrichtung +Z).
+// Aufbau wie im Asset-Dokument: getrennte Teile mit Pivots, später 1:1 durch GLB ersetzbar.
+import * as THREE from '/vendor/three.module.js';
+
+const matCache = new Map();
+export function mat(color, rough = 0.6, metal = 0.0, extra = {}) {
+  const key = color + '|' + rough + '|' + metal + JSON.stringify(extra);
+  if (!matCache.has(key)) matCache.set(key, new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra }));
+  return matCache.get(key);
+}
+export const M = {
+  paintGreen: () => mat(0x2f5d34, 0.35, 0.4),
+  black: mat(0x1b1b1b, 0.8, 0.1),
+  rubber: mat(0x161616, 0.92, 0.0),
+  steel: mat(0x8a8d90, 0.45, 0.75),
+  darkSteel: mat(0x3a3d40, 0.55, 0.6),
+  glass: new THREE.MeshStandardMaterial({ color: 0x9fc4d6, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.35 }),
+  rim: mat(0xd9d4c4, 0.4, 0.5),
+  light: mat(0xfff6d8, 0.2, 0, { emissive: 0xfff2c0, emissiveIntensity: 0.6 }),
+  beacon: mat(0xff8a00, 0.3, 0, { emissive: 0xff7a00, emissiveIntensity: 0.8 }),
+  redLight: mat(0xb01010, 0.3, 0, { emissive: 0x600000, emissiveIntensity: 0.5 }),
+};
+
+export function box(w, h, d, m, x = 0, y = 0, z = 0, parent) {
+  const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z);
+  o.castShadow = true; o.receiveShadow = true; if (parent) parent.add(o); return o;
+}
+export function cyl(rt, rb, h, m, seg = 16, parent) {
+  const o = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m); o.castShadow = true; o.receiveShadow = true;
+  if (parent) parent.add(o); return o;
+}
+
+// Reifen mit Ackerstollen + Felge. Gibt Pivot (Achsmitte) zurück, dreht um X.
+export function wheel(r, w, lugs = true) {
+  const pivot = new THREE.Group();
+  const spin = new THREE.Group(); pivot.add(spin);
+  const tyre = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.94, r * 0.94, w, 28), M.rubber);
+  tyre.rotation.z = Math.PI / 2; tyre.castShadow = true; spin.add(tyre);
+  const rim = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.58, r * 0.58, w * 1.02, 20), M.rim);
+  rim.rotation.z = Math.PI / 2; spin.add(rim);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.18, r * 0.18, w * 1.1, 10), M.darkSteel);
+  hub.rotation.z = Math.PI / 2; spin.add(hub);
+  if (lugs) {
+    const n = Math.max(14, Math.round(r * 26)), g = new THREE.BoxGeometry(w * 0.46, r * 0.1, r * 0.14);
+    for (let i = 0; i < n; i++) for (const side of [-1, 1]) {
+      const a = (i / n) * Math.PI * 2 + (side > 0 ? Math.PI / n : 0);
+      const l = new THREE.Mesh(g, M.rubber);
+      l.position.set(side * w * 0.25, Math.cos(a) * r * 0.97, Math.sin(a) * r * 0.97);
+      l.rotation.x = a; l.rotation.y = side * 0.45; spin.add(l);
+    }
+  }
+  pivot.userData = { r, spin };
+  return pivot;
+}
+
+function addLabelPlate(parent, z) { box(0.52, 0.12, 0.02, mat(0xffffff, 0.5), 0, 0.9, z, parent); }
+
+// ---------------- Traktor ----------------
+export function tractor(color, scale = 1) {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const paint = mat(color, 0.32, 0.45);
+  const wb = 2.75;
+  // Fahrgestell / Motorblock
+  box(0.85, 0.55, 4.0, M.darkSteel, 0, 0.85, 0.35, body);
+  // Motorhaube leicht verjüngt
+  const hood = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.7, 2.35, 4, 1), paint);
+  hood.rotation.set(Math.PI / 2, Math.PI / 4, 0); hood.scale.set(1, 1, 0.9); hood.position.set(0, 1.42, 1.55); hood.castShadow = true; body.add(hood);
+  box(0.9, 0.62, 0.08, M.black, 0, 1.38, 2.74, body); // Kühlergrill
+  for (const s of [-1, 1]) { box(0.16, 0.1, 0.05, M.light, s * 0.28, 1.6, 2.76, body); box(0.04, 0.3, 1.6, M.black, s * 0.5, 1.4, 1.6, body); }
+  // Frontgewicht + Frontkraftheber
+  box(0.9, 0.5, 0.35, M.darkSteel, 0, 0.85, 2.85, body);
+  // Kabine
+  const cab = new THREE.Group(); cab.position.set(0, 1.35, -0.55); body.add(cab);
+  box(1.55, 0.12, 1.75, M.darkSteel, 0, 0.06, 0, cab);
+  for (const [px, pz] of [[-0.74, 0.82], [0.74, 0.82], [-0.74, -0.82], [0.74, -0.82]]) box(0.07, 1.42, 0.07, M.black, px, 0.8, pz, cab);
+  const gl = box(1.46, 1.3, 1.62, M.glass, 0, 0.78, 0, cab); gl.castShadow = false;
+  box(1.72, 0.14, 1.95, paint, 0, 1.56, 0.02, cab);
+  box(1.6, 0.08, 0.2, M.black, 0, 1.5, 0.92, cab);
+  for (const s of [-0.5, 0.5]) box(0.18, 0.08, 0.05, M.light, s, 1.55, 1.0, cab); // Arbeitsscheinwerfer
+  const beacon = cyl(0.09, 0.09, 0.16, M.beacon, 10, cab); beacon.position.set(-0.6, 1.71, -0.7);
+  // Sitz, Lenkrad
+  box(0.5, 0.5, 0.5, M.black, 0, 0.45, -0.2, cab);
+  const steer = new THREE.Group(); steer.position.set(0, 0.95, 0.45); steer.rotation.x = -0.9; cab.add(steer);
+  const sw = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.025, 6, 18), M.black); steer.add(sw);
+  for (const s of [-1, 1]) { const mir = box(0.05, 0.28, 0.2, M.black, s * 1.0, 1.3, 0.75, cab); mir.rotation.y = s * 0.3; box(0.3, 0.03, 0.03, M.black, s * 0.85, 1.35, 0.75, cab); }
+  // Auspuff
+  const ex = cyl(0.06, 0.06, 1.4, M.darkSteel, 10, body); ex.position.set(0.42, 2.35, 0.55);
+  // Kotflügel hinten
+  for (const s of [-1, 1]) {
+    const fender = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 0.66, 16, 1, true, -Math.PI * 0.55, Math.PI * 1.1), paint);
+    fender.rotation.z = Math.PI / 2; fender.position.set(s * 1.02, 0.95, -wb * 0.33); fender.material = paint; fender.castShadow = true; body.add(fender);
+    box(0.25, 0.05, 0.3, M.darkSteel, s * 0.7, 0.55, -0.35, body); // Trittstufe
+    box(0.05, 0.18, 0.12, M.redLight, s * 1.05, 1.45, -1.55, body);
+  }
+  // Dreipunkt-Heckhydraulik
+  const hitch = new THREE.Group(); hitch.position.set(0, 0.6, -2.15); body.add(hitch);
+  for (const s of [-1, 1]) { const arm = box(0.08, 0.08, 0.8, M.darkSteel, s * 0.38, 0, 0.1, hitch); arm.rotation.x = 0.25; }
+  box(0.3, 0.3, 0.2, M.darkSteel, 0, 0.35, 0.25, hitch);
+  addLabelPlate(body, -2.05);
+  // Räder
+  const fl = wheel(0.62, 0.42), fr = wheel(0.62, 0.42), rl = wheel(0.95, 0.6), rr = wheel(0.95, 0.6);
+  fl.position.set(0.95, 0.62, wb * 0.67); fr.position.set(-0.95, 0.62, wb * 0.67);
+  rl.position.set(1.02, 0.95, -wb * 0.33); rr.position.set(-1.02, 0.95, -wb * 0.33);
+  g.add(fl, fr, rl, rr);
+  g.scale.setScalar(scale);
+  g.userData = { steerWheels: [fl, fr], wheels: [fl, fr, rl, rr], steeringWheel: sw, beacon };
+  return g;
+}
+
+// ---------------- Mähdrescher ----------------
+export function combine() {
+  const g = new THREE.Group();
+  const paint = mat(0x8fae2a, 0.35, 0.35), white = mat(0xe8e6de, 0.45, 0.2);
+  box(3.0, 2.7, 6.2, paint, 0, 2.3, -0.9, g);
+  box(3.05, 0.4, 6.25, white, 0, 3.75, -0.9, g);
+  box(2.6, 1.0, 3.4, paint, 0, 4.4, -1.6, g); // Korntank
+  box(2.7, 0.12, 3.5, white, 0, 4.95, -1.6, g);
+  // Fahrerhaus
+  const cab = new THREE.Group(); cab.position.set(0, 3.1, 1.95); g.add(cab);
+  box(1.9, 0.12, 1.6, M.darkSteel, 0, 0, 0, cab);
+  const gl = box(1.8, 1.5, 1.5, M.glass, 0, 0.8, 0, cab); gl.castShadow = false;
+  box(2.0, 0.15, 1.75, white, 0, 1.62, 0, cab);
+  for (const s of [-0.6, -0.2, 0.2, 0.6]) box(0.16, 0.08, 0.05, M.light, s, 1.7, 0.88, cab);
+  const beacon = cyl(0.09, 0.09, 0.16, M.beacon, 10, cab); beacon.position.set(0.8, 1.78, -0.5);
+  box(0.55, 0.55, 0.55, M.black, 0, 0.4, -0.2, cab);
+  // Einzugskanal
+  box(1.5, 0.9, 2.0, paint, 0, 1.4, 2.6, g);
+  // Strohhäcksler hinten, Leiter
+  box(2.4, 0.7, 0.6, M.darkSteel, 0, 1.3, -4.2, g);
+  for (let i = 0; i < 6; i++) box(0.5, 0.04, 0.22, M.steel, -1.6, 0.6 + i * 0.42, 1.6, g);
+  // Abtankrohr (links, +X), klappbar
+  const pipe = new THREE.Group(); pipe.position.set(1.3, 4.6, -0.2); g.add(pipe);
+  const tube = cyl(0.2, 0.2, 5.4, paint, 12, pipe); tube.rotation.x = Math.PI / 2; tube.position.z = -2.7;
+  box(0.4, 0.5, 0.4, paint, 0, -0.2, -5.4, pipe);
+  pipe.rotation.y = 0; // 0 = eingeklappt (nach hinten), PI/2 = ausgeschwenkt nach links
+  // Räder
+  const fl = wheel(0.92, 0.75), fr = wheel(0.92, 0.75), rl = wheel(0.62, 0.45), rr = wheel(0.62, 0.45);
+  fl.position.set(1.45, 0.92, 1.0); fr.position.set(-1.45, 0.92, 1.0); rl.position.set(1.25, 0.62, -2.8); rr.position.set(-1.25, 0.62, -2.8);
+  g.add(fl, fr, rl, rr);
+  // Schneidwerk (eigenes Asset, 6 m)
+  const header = new THREE.Group(); header.position.set(0, 0.55, 4.3); g.add(header);
+  box(6.0, 0.35, 1.6, M.darkSteel, 0, 0, 0, header);
+  box(6.0, 0.9, 0.12, paint, 0, 0.4, -0.75, header);
+  for (const s of [-1, 1]) { const tip = box(0.14, 0.5, 1.8, paint, s * 3.0, 0.15, 0.1, header); tip.rotation.x = 0.1; }
+  const reel = new THREE.Group(); reel.position.set(0, 1.15, 0.2); header.add(reel);
+  const axle = cyl(0.06, 0.06, 5.8, M.steel, 8, reel); axle.rotation.z = Math.PI / 2;
+  for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; const bat = box(5.8, 0.05, 0.05, mat(0xd2a320, 0.5), 0, Math.sin(a) * 0.5, Math.cos(a) * 0.5, reel); bat.rotation.x = a; }
+  g.userData = { steerWheels: [rl, rr], steerInvert: true, wheels: [fl, fr, rl, rr], header, reel, pipe, beacon };
+  return g;
+}
+
+// ---------------- Pflug ----------------
+export function plough() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const red = mat(0xb3261e, 0.4, 0.45);
+  // Kopfbock + Drehwerk vorne
+  box(0.9, 0.9, 0.3, red, 0, 0.85, 1.95, body);
+  box(0.25, 0.25, 0.5, M.darkSteel, 0, 0.7, 1.65, body);
+  // Hauptrahmen diagonal
+  const beam = box(0.16, 0.2, 4.0, red, 0, 0.9, -0.1, body); beam.rotation.y = 0.32;
+  for (let i = 0; i < 6; i++) {
+    const t = i / 5, z = 1.35 - t * 3.0, x = Math.tan(0.32) * (z + 0.1);
+    const leg = box(0.08, 0.7, 0.12, M.darkSteel, x, 0.55, z, body);
+    const mb = box(0.04, 0.42, 0.65, M.steel, x - 0.18, 0.22, z - 0.12, body); mb.rotation.set(0.1, -0.7, -0.35); // Streichblech
+    const sh = box(0.32, 0.03, 0.2, M.steel, x, 0.05, z + 0.2, body); sh.rotation.y = 0.5; // Schar
+    void leg; void sh;
+  }
+  const sw = wheel(0.35, 0.18, false); sw.position.set(-0.6, 0.35, -1.7); body.add(sw);
+  g.userData = { body, workY: -0.05, raiseY: 0.4, wheels: [] };
+  return g;
+}
+
+// ---------------- Drillmaschine ----------------
+export function drill() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const blue = mat(0x1f4f8f, 0.4, 0.4);
+  box(3.0, 0.15, 0.3, M.darkSteel, 0, 0.6, 1.1, body);
+  box(3.0, 0.9, 1.0, blue, 0, 1.25, 0.1, body); // Saatgutbehälter
+  box(3.05, 0.08, 1.05, mat(0xcfd4d8, 0.4, 0.3), 0, 1.74, 0.1, body);
+  for (let i = 0; i < 24; i++) {
+    const x = -1.44 + i * 0.125;
+    box(0.02, 0.6, 0.02, M.black, x, 0.55, -0.45, body); // Saatleitungen
+    const disc = cyl(0.17, 0.17, 0.02, M.steel, 10, body); disc.rotation.z = Math.PI / 2; disc.position.set(x, 0.18, -0.55);
+  }
+  const packer = cyl(0.28, 0.28, 3.0, M.darkSteel, 14, body); packer.rotation.z = Math.PI / 2; packer.position.set(0, 0.28, -1.05);
+  const fill = box(2.8, 0.05, 0.85, mat(0xc8a96b, 0.9), 0, 1.72, 0.1, body); // Füllstand
+  g.userData = { body, workY: 0, raiseY: 0.35, fill, wheels: [] };
+  return g;
+}
+
+// ---------------- Tandem-Kipper ----------------
+export function trailer() {
+  const g = new THREE.Group();
+  const red = mat(0xa42a1f, 0.4, 0.4);
+  box(0.12, 0.12, 2.0, M.darkSteel, 0, 0.75, 3.0, g); // Deichsel
+  box(0.25, 0.1, 0.25, M.darkSteel, 0, 0.75, 3.95, g);
+  box(1.1, 0.25, 5.0, M.darkSteel, 0, 0.95, 0.2, g); // Rahmen
+  const tip = new THREE.Group(); tip.position.set(0, 1.1, -2.3); g.add(tip); // Kipp-Pivot hinten
+  const bed = new THREE.Group(); bed.position.set(0, 0, 2.55); tip.add(bed);
+  box(2.45, 0.1, 5.2, red, 0, 0.05, 0, bed);
+  for (const s of [-1, 1]) { box(0.07, 1.3, 5.2, red, s * 1.2, 0.7, 0, bed); for (let i = 0; i < 5; i++) box(0.09, 1.3, 0.08, M.darkSteel, s * 1.24, 0.7, -2.2 + i * 1.1, bed); }
+  box(2.45, 1.3, 0.07, red, 0, 0.7, 2.6, bed);
+  const gate = new THREE.Group(); gate.position.set(0, 1.35, -2.6); bed.add(gate);
+  box(2.45, 1.3, 0.07, red, 0, -0.65, 0, gate);
+  const load = box(2.3, 1.2, 5.05, mat(0xd8b24a, 0.95), 0, 0.65, 0, bed); load.castShadow = false;
+  const wheels = [];
+  for (const z of [-0.55, -1.75]) for (const s of [-1, 1]) { const w = wheel(0.55, 0.45); w.position.set(s * 1.0, 0.55, z); g.add(w); wheels.push(w); }
+  for (const s of [-1, 1]) box(0.12, 0.08, 0.04, M.redLight, s * 1.05, 0.95, -2.35, g);
+  g.userData = { tip, gate, load, wheels };
+  return g;
+}
+
+// ---------------- Spielfigur ----------------
+export function farmer(color = 0x2a4f8a) {
+  const g = new THREE.Group();
+  const cloth = mat(color, 0.85), skin = mat(0xe2b58f, 0.7);
+  const legs = [];
+  for (const s of [-1, 1]) { const leg = new THREE.Group(); leg.position.set(s * 0.12, 0.9, 0); box(0.15, 0.88, 0.18, cloth, 0, -0.45, 0, leg); box(0.16, 0.1, 0.28, M.black, 0, -0.86, 0.05, leg); g.add(leg); legs.push(leg); }
+  box(0.46, 0.62, 0.26, cloth, 0, 1.25, 0, g);
+  for (const s of [-1, 1]) box(0.11, 0.6, 0.13, cloth, s * 0.3, 1.25, 0, g);
+  box(0.24, 0.26, 0.24, skin, 0, 1.72, 0, g);
+  box(0.27, 0.08, 0.3, mat(0x2d5a27, 0.7), 0, 1.86, 0.03, g);
+  g.userData = { legs };
+  return g;
+}
+
+// ---------------- Gebäude ----------------
+function gableRoof(w, d, h, overhang, m) {
+  const shape = new THREE.Shape();
+  shape.moveTo(-w / 2 - overhang, 0); shape.lineTo(0, h); shape.lineTo(w / 2 + overhang, 0); shape.lineTo(-w / 2 - overhang, 0);
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: d + overhang * 2, bevelEnabled: false });
+  geo.translate(0, 0, -(d + overhang * 2) / 2);
+  const o = new THREE.Mesh(geo, m); o.castShadow = true; o.receiveShadow = true; return o;
+}
+function windowAt(parent, x, y, z, ry, w = 1.0, h = 1.2, shutters = true) {
+  const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; parent.add(g);
+  box(w + 0.16, h + 0.16, 0.06, mat(0xf4f1ea, 0.6), 0, 0, 0, g);
+  box(w, h, 0.08, mat(0x2a3a44, 0.15, 0.3), 0, 0, 0.01, g);
+  box(0.05, h, 0.1, mat(0xf4f1ea, 0.6), 0, 0, 0.02, g);
+  if (shutters) for (const s of [-1, 1]) box(w * 0.5, h, 0.05, mat(0x3d5a2a, 0.7), s * (w * 0.78), 0, 0.02, g);
+  return g;
+}
+
+export function farmhouse() {
+  const g = new THREE.Group();
+  const plaster = mat(0xf2ece0, 0.9), roof = mat(0x8c3a24, 0.8), wood = mat(0x6b4526, 0.85);
+  const W = 14, D = 12, H = 6.2;
+  box(W, 0.6, D, mat(0x9a9a92, 0.9), 0, 0.3, 0, g);
+  box(W, H - 0.6, D, plaster, 0, 0.6 + (H - 0.6) / 2, 0, g);
+  const r = gableRoof(D, W, 3.8, 0.8, roof); r.rotation.y = Math.PI / 2; r.position.y = H; g.add(r);
+  for (const s of [-1, 1]) { // Giebelseiten
+    const gs = new THREE.Shape(); gs.moveTo(-D / 2, 0); gs.lineTo(0, 3.7); gs.lineTo(D / 2, 0);
+    const gm = new THREE.Mesh(new THREE.ShapeGeometry(gs), wood); gm.position.set(s * W / 2, H, 0); gm.rotation.y = s * Math.PI / 2; g.add(gm);
+  }
+  for (const fl of [1.9, 4.6]) for (const x of [-4.5, -1.5, 1.5, 4.5]) { if (fl < 3 && x === 1.5) continue; windowAt(g, x, fl, D / 2 + 0.03, 0); windowAt(g, x, fl, -D / 2 - 0.03, Math.PI); }
+  for (const z of [-3, 0, 3]) for (const fl of [1.9, 4.6]) { windowAt(g, W / 2 + 0.03, fl, z, Math.PI / 2); windowAt(g, -W / 2 - 0.03, fl, z, -Math.PI / 2); }
+  box(1.2, 2.2, 0.12, wood, 1.5, 1.7, D / 2 + 0.05, g); // Tür
+  // Holzbalkon mit Blumen
+  box(W - 1, 0.15, 1.3, wood, 0, 3.55, D / 2 + 0.65, g);
+  for (let i = 0; i < 40; i++) box(0.06, 0.95, 0.04, wood, -W / 2 + 0.8 + i * 0.32, 4.05, D / 2 + 1.28, g);
+  box(W - 1, 0.08, 0.1, wood, 0, 4.55, D / 2 + 1.28, g);
+  box(W - 1.2, 0.22, 0.25, mat(0x8a5b33, 0.9), 0, 4.68, D / 2 + 1.3, g);
+  for (let i = 0; i < 26; i++) { const f = box(0.25, 0.22, 0.25, mat([0xd8262e, 0xe85a9b, 0xf2f2f2][i % 3], 0.8), -W / 2 + 0.9 + i * 0.47, 4.86, D / 2 + 1.3, g); f.castShadow = false; }
+  box(0.9, 2.4, 0.9, plaster, 3.5, H + 2.4, -2, g); // Kamin
+  return g;
+}
+
+function corrugatedTexture(base = '#9aa0a4') {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 8;
+  const x = c.getContext('2d'); x.fillStyle = base; x.fillRect(0, 0, 128, 8);
+  for (let i = 0; i < 128; i += 8) { x.fillStyle = 'rgba(0,0,0,0.18)'; x.fillRect(i, 0, 3, 8); x.fillStyle = 'rgba(255,255,255,0.12)'; x.fillRect(i + 4, 0, 1, 8); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+export function machineHall() {
+  const g = new THREE.Group();
+  const W = 26, D = 18, H = 7;
+  const tex = corrugatedTexture(); tex.repeat.set(W / 2, 1);
+  const wall = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.5 });
+  box(W, 0.2, D, mat(0x8d8d88, 0.95), 0, 0.1, 0, g);
+  box(W, H, 0.2, wall, 0, H / 2, -D / 2, g);
+  for (const s of [-1, 1]) box(0.2, H, D, wall, s * W / 2, H / 2, 0, g);
+  box(W, 1.6, 0.2, wall, 0, H - 0.8, D / 2, g); // Sturz über Tor
+  for (const x of [-W / 2 + 0.6, -4.3, 4.3, W / 2 - 0.6]) box(0.5, H - 1.6, 0.5, mat(0x5d6366, 0.5, 0.6), x, (H - 1.6) / 2, D / 2, g);
+  const r = gableRoof(W, D, 1.6, 0.5, mat(0x5a2f22, 0.7, 0.3)); r.position.y = H; g.add(r);
+  for (const x of [-8, 0, 8]) box(2.5, 0.05, 6, mat(0xcfe4ea, 0.2, 0.1, { transparent: true, opacity: 0.7 }), x, H + 0.85, 2, g);
+  for (const s of [-1, 1]) box(0.3, 0.2, 0.2, M.light, s * 5, H - 0.3, D / 2 + 0.15, g);
+  return g;
+}
+
+export function silo(r = 4, h = 14, color = 0xc8ccd0) {
+  const g = new THREE.Group();
+  const tex = corrugatedTexture('#c8ccd0'); tex.repeat.set(24, 1); tex.rotation = Math.PI / 2;
+  const s = cyl(r, r, h, new THREE.MeshStandardMaterial({ color, map: tex, roughness: 0.4, metalness: 0.7 }), 28, g); s.position.y = h / 2;
+  const c = new THREE.Mesh(new THREE.ConeGeometry(r * 1.03, r * 0.6, 28), mat(0xb5b9bd, 0.4, 0.7)); c.position.y = h + r * 0.3; c.castShadow = true; g.add(c);
+  for (let i = 0; i < Math.floor(h / 0.5); i++) box(0.5, 0.04, 0.04, M.steel, 0, 0.5 + i * 0.5, r + 0.25, g);
+  return g;
+}
+
+export function cowBarn() {
+  const g = new THREE.Group();
+  const wood = mat(0x7a4f2c, 0.9), W = 20, D = 14, H = 4.5;
+  box(W, 1.2, D, mat(0xb9b3a6, 0.9), 0, 0.6, 0, g);
+  box(W, H - 1.2, D, wood, 0, 1.2 + (H - 1.2) / 2, 0, g);
+  for (let i = 0; i < 6; i++) box(1.8, 0.9, 0.1, mat(0x2a2a2a, 0.8), -7.5 + i * 3, 3.3, D / 2 + 0.02, g); // Lüftungsöffnungen
+  box(4, 3.6, 0.15, mat(0x5b3a1e, 0.9), 0, 1.8, D / 2 + 0.05, g);
+  const r = gableRoof(W, D, 3.5, 0.9, mat(0x6e6e6e, 0.6, 0.4)); r.position.y = H; g.add(r);
+  return g;
+}
+
+export function cow() {
+  const g = new THREE.Group();
+  const white = mat(0xf1efe8, 0.9), black = mat(0x222222, 0.9), pink = mat(0xd9a3a0, 0.8);
+  box(0.75, 0.8, 1.9, white, 0, 1.15, 0, g);
+  box(0.77, 0.5, 0.7, black, 0, 1.25, 0.3, g); box(0.77, 0.45, 0.5, black, 0, 1.05, -0.55, g);
+  const head = new THREE.Group(); head.position.set(0, 1.3, 1.05); g.add(head);
+  box(0.4, 0.45, 0.55, black, 0, 0, 0.15, head); box(0.36, 0.25, 0.18, pink, 0, -0.12, 0.45, head);
+  for (const s of [-1, 1]) box(0.15, 0.05, 0.05, mat(0xe8e2c8, 0.5), s * 0.24, 0.22, 0, head);
+  for (const [x, z] of [[-0.25, 0.7], [0.25, 0.7], [-0.25, -0.7], [0.25, -0.7]]) box(0.16, 0.8, 0.16, white, x, 0.4, z, g);
+  box(0.3, 0.12, 0.3, pink, 0, 0.72, -0.5, g);
+  g.userData = { head };
+  return g;
+}
+
+// Kirche mit Zwiebelturm
+export function church() {
+  const g = new THREE.Group();
+  const plaster = mat(0xf3e9c8, 0.9), roof = mat(0x7d3423, 0.8);
+  box(10, 8, 20, plaster, 0, 4, 0, g);
+  const r = gableRoof(10, 20, 5, 0.5, roof); r.position.y = 8; g.add(r);
+  box(5, 20, 5, plaster, 0, 10, 11, g);
+  for (const s of [-1, 1]) windowAt(g, s * 2.53, 16, 11, s * Math.PI / 2, 0.9, 2.2, false);
+  const pts = []; // Zwiebelprofil
+  const prof = [[2.7, 0], [2.9, 0.6], [3.3, 1.6], [3.1, 2.6], [2.2, 3.4], [1.0, 4.1], [0.5, 4.6], [0.35, 5.2], [0.6, 5.6], [0.4, 6.1], [0.05, 6.8]];
+  for (const [x, y] of prof) pts.push(new THREE.Vector2(x, y));
+  const dome = new THREE.Mesh(new THREE.LatheGeometry(pts, 24), mat(0x2e4d36, 0.4, 0.5)); dome.position.set(0, 20, 11); dome.castShadow = true; g.add(dome);
+  const cross = new THREE.Group(); cross.position.set(0, 26.8, 11); g.add(cross);
+  box(0.12, 1.4, 0.12, mat(0xd4af37, 0.3, 0.9), 0, 0.7, 0, cross); box(0.7, 0.12, 0.12, mat(0xd4af37, 0.3, 0.9), 0, 1.0, 0, cross);
+  return g;
+}
+
+export function house(wallColor, roofColor = 0x8c3a24, w = 9, d = 10, h = 5.8) {
+  const g = new THREE.Group();
+  box(w, h, d, mat(wallColor, 0.9), 0, h / 2, 0, g);
+  const r = gableRoof(w, d, 3.2, 0.6, mat(roofColor, 0.8)); r.position.y = h; g.add(r);
+  for (const fl of [1.6, 4.2]) for (const x of [-w / 4, w / 4]) { windowAt(g, x, fl, d / 2 + 0.03, 0, 0.9, 1.1); windowAt(g, x, fl, -d / 2 - 0.03, Math.PI, 0.9, 1.1); }
+  return g;
+}
+
+// Holzschild mit Text (Canvas)
+export function signBoard(text, sub = '') {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 160;
+  const x = c.getContext('2d');
+  x.fillStyle = '#2d5a27'; x.fillRect(0, 0, 512, 160); x.strokeStyle = '#f4f1ea'; x.lineWidth = 8; x.strokeRect(8, 8, 496, 144);
+  x.fillStyle = '#f4f1ea'; x.font = 'bold 44px system-ui, sans-serif'; x.textAlign = 'center'; x.fillText(text, 256, sub ? 72 : 95);
+  if (sub) { x.font = '30px system-ui, sans-serif'; x.fillText(sub, 256, 122); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const g = new THREE.Group();
+  const board = new THREE.Mesh(new THREE.BoxGeometry(5, 1.56, 0.1), [M.black, M.black, M.black, M.black, new THREE.MeshStandardMaterial({ map: t, roughness: 0.8 }), M.black]);
+  board.position.y = 2.6; board.castShadow = true; g.add(board);
+  for (const s of [-1, 1]) box(0.14, 2.6, 0.14, mat(0x5a3b20, 0.9), s * 2.2, 1.3, -0.08, g);
+  return g;
+}

@@ -1,0 +1,57 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #1c2418; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #f2efe6; }
+#app { position: fixed; inset: 0; }
+#app canvas { display: block; }
+.hidden { display: none !important; }
+.panel { background: rgba(24, 32, 22, 0.92); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 18px 22px; box-shadow: 0 10px 40px rgba(0,0,0,0.4); }
+#lobby { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(760px, 94vw); z-index: 10; }
+#lobby h1 { margin: 0; font-size: 34px; letter-spacing: 0.5px; }
+#lobby h1 small { font-size: 14px; opacity: 0.6; font-weight: 400; }
+.sub { margin: 4px 0 14px; opacity: 0.75; }
+label { display: block; margin: 8px 0; font-size: 14px; opacity: 0.95; }
+input:not([type=checkbox]) { display: block; width: 100%; margin-top: 4px; padding: 9px 10px; border-radius: 8px; border: 1px solid #55634a; background: #10160e; color: #fff; font-size: 15px; }
+label.check { display: flex; gap: 8px; align-items: center; }
+button { margin-top: 8px; padding: 10px 16px; border: 0; border-radius: 8px; background: #6c9a3a; color: #fff; font-weight: 600; font-size: 15px; cursor: pointer; }
+button:hover { background: #7fb04a; }
+button.secondary { background: #44523a; }
+.row { display: flex; gap: 22px; flex-wrap: wrap; }
+.col { flex: 1 1 280px; }
+h3 { margin: 14px 0 6px; font-size: 15px; color: #cfe3a8; }
+#roomList { list-style: none; padding: 0; margin: 0; max-height: 160px; overflow: auto; }
+#roomList li { padding: 7px 9px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between; }
+#roomList li:hover { background: rgba(255,255,255,0.08); }
+.muted { opacity: 0.6; font-size: 13px; }
+.err { color: #ff9a8a; min-height: 1em; }
+.legal { font-size: 12px; opacity: 0.6; margin-bottom: 0; }
+.legal a { color: #cfe3a8; }
+
+#hud { position: fixed; inset: 0; pointer-events: none; font-size: 14px; text-shadow: 0 1px 2px rgba(0,0,0,0.6); }
+#hud .panel, #hud button, #hud input { pointer-events: auto; }
+#topbar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 18px; padding: 8px 16px; background: rgba(15,20,14,0.72); border-radius: 10px; white-space: nowrap; }
+#players { position: absolute; top: 10px; right: 10px; background: rgba(15,20,14,0.6); border-radius: 10px; padding: 8px 12px; min-width: 170px; }
+#players div { display: flex; justify-content: space-between; gap: 12px; }
+#vehicleBox, #fieldBox { position: absolute; left: 10px; background: rgba(15,20,14,0.72); border-radius: 10px; padding: 10px 14px; min-width: 240px; }
+#vehicleBox { bottom: 245px; }
+#fieldBox { top: 10px; }
+.bar { height: 7px; background: rgba(255,255,255,0.15); border-radius: 4px; overflow: hidden; margin: 2px 0 6px; }
+.bar i { display: block; height: 100%; background: #8fd14f; }
+.bar.fuel i { background: #ffb02e; }
+.big { font-size: 26px; font-weight: 700; }
+#prompt { position: absolute; bottom: 120px; left: 50%; transform: translateX(-50%); background: rgba(15,20,14,0.75); padding: 7px 14px; border-radius: 8px; }
+#prompt:empty { display: none; }
+#toasts { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; }
+#toasts div { background: rgba(15,20,14,0.85); padding: 7px 14px; border-radius: 8px; animation: fade 4.5s forwards; }
+@keyframes fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+#minimap { position: absolute; left: 10px; bottom: 10px; border-radius: 12px; border: 2px solid rgba(255,255,255,0.25); background: #3e5a2a; }
+#chat { position: absolute; right: 10px; bottom: 10px; width: 320px; }
+#chatLog div { background: rgba(15,20,14,0.6); margin-top: 3px; padding: 4px 8px; border-radius: 6px; word-wrap: break-word; }
+#chatLog b { color: #cfe3a8; }
+#help { position: absolute; top: 60px; right: 10px; width: 400px; font-size: 13px; }
+#help td { padding: 2px 8px 2px 0; vertical-align: top; }
+#help td:first-child { white-space: nowrap; font-weight: 700; color: #ffd27a; }
+#bigmap { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 5; }
+#bigmapC { width: min(90vh, 90vw); height: min(90vh, 90vw); border-radius: 14px; border: 2px solid rgba(255,255,255,0.3); }
+.btnrow { display: flex; gap: 6px; flex-wrap: wrap; }
+.btnrow button { font-size: 13px; padding: 7px 10px; margin-top: 6px; }
+body.doc { overflow: auto; height: auto; }
+.docmain { max-width: 760px; margin: 30px auto; line-height: 1.55; }
