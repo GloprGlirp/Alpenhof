@@ -307,7 +307,7 @@ export function farmer(opts = {}) {
 export function setSpheres(fig, r) {
   const s = fig.userData.spheres; if (!s) return;
   s.front.scale.setScalar(r); s.back.scale.setScalar(r);
-  s.front.position.set(0, -0.12, 0.08 + r * 0.92); s.back.position.set(0, -0.02, -0.08 - r * 0.92);
+  s.front.position.set(0, 0.04, 0.08 + r * 0.92); s.back.position.set(0, -0.22, -0.08 - r * 0.92);
 }
 
 // ---------------- Gebäude ----------------
