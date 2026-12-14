@@ -241,14 +241,14 @@ export function farmer(opts = {}) {
   // Beine mit Hüftgelenk
   const legs = [];
   for (const s of [-1, 1]) {
-    const leg = new THREE.Group(); leg.position.set(s * 0.11, 0.92, 0); g.add(leg); legs.push(leg);
+    const leg = new THREE.Group(); leg.name = s < 0 ? 'leg_R' : 'leg_L'; leg.position.set(s * 0.11, 0.92, 0); g.add(leg); legs.push(leg);
     const thigh = rounded(0.085, 0.36, cloth); thigh.position.y = -0.24; leg.add(thigh);
     const shin = rounded(0.075, 0.34, cloth); shin.position.y = -0.62; leg.add(shin);
     const b = box(0.15, 0.16, 0.28, boot, 0, -0.85, 0.04, leg); void b;
     box(0.16, 0.04, 0.3, mat(0x111111, 0.9), 0, -0.92, 0.04, leg);
   }
   // Rumpf: Hemd + Latzhose
-  const torso = new THREE.Group(); torso.position.y = 1.2; g.add(torso);
+  const torso = new THREE.Group(); torso.name = 'torso'; torso.position.y = 1.2; g.add(torso);
   const chest = rounded(0.2, 0.32, shirtM, 12); chest.scale.set(1.1, 1, 0.68); torso.add(chest);
   const bib = box(0.3, 0.28, 0.05, cloth, 0, -0.02, 0.13, torso);
   box(0.42, 0.22, 0.29, cloth, 0, -0.26, 0, torso); // Hosenbund
@@ -259,15 +259,15 @@ export function farmer(opts = {}) {
   // Arme mit Schulter- und Ellbogengelenk, Hände
   const arms = [];
   for (const s of [-1, 1]) {
-    const arm = new THREE.Group(); arm.position.set(s * 0.27, 0.2, 0); torso.add(arm); arms.push(arm);
+    const arm = new THREE.Group(); arm.name = s < 0 ? 'arm_R' : 'arm_L'; arm.position.set(s * 0.27, 0.2, 0); torso.add(arm); arms.push(arm);
     const upper = rounded(0.065, 0.24, shirtM); upper.position.y = -0.17; arm.add(upper);
-    const fore = new THREE.Group(); fore.position.y = -0.33; fore.rotation.x = -0.25; arm.add(fore);
+    const fore = new THREE.Group(); fore.name = (s < 0 ? 'forearm_R' : 'forearm_L'); fore.position.y = -0.33; fore.rotation.x = -0.25; arm.add(fore);
     const lower = rounded(0.058, 0.22, shirtM); lower.position.y = -0.14; fore.add(lower);
     const hand = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), skinM); hand.scale.set(0.9, 1.15, 0.8); hand.position.y = -0.31; hand.castShadow = true; fore.add(hand);
     arm.userData.fore = fore;
   }
   // Kopf
-  const head = new THREE.Group(); head.position.y = 1.66; g.add(head);
+  const head = new THREE.Group(); head.name = 'head'; head.position.y = 1.66; g.add(head);
   const neck = cyl(0.06, 0.07, 0.1, skinM, 8, head); neck.position.y = -0.12;
   const skull = new THREE.Mesh(new THREE.SphereGeometry(0.13, 18, 14), skinM); skull.scale.set(0.95, 1.08, 1); skull.castShadow = true; head.add(skull);
   for (const s of [-1, 1]) {
@@ -297,7 +297,7 @@ export function farmer(opts = {}) {
   if (spheres) {
     const sm = new THREE.MeshStandardMaterial({ color: overall, roughness: 0.75 });
     const front = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 18), sm), back = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 18), sm);
-    front.castShadow = back.castShadow = true; torso.add(front, back);
+    front.castShadow = back.castShadow = true; front.name = 'sphere_front'; back.name = 'sphere_back'; torso.add(front, back);
     sph = { front, back };
   }
   g.userData = { legs, arms, head, torso, spheres: sph };
