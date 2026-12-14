@@ -1,11 +1,11 @@
 import * as THREE from '/vendor/three.module.js';
 import { io } from '/socket.io/socket.io.esm.min.js';
 import {
-  FIELDS, VDEF, ZONES, BLOCKERS, S, STATE_NAMES, PRICES, CELL,
-  fieldAt, cellsUnderTool, fmtMoney,
+  FIELDS, VDEF, ZONES, BLOCKERS, S, STATE_NAMES, PRICES, CELL, ROADS, WORLD_BOUND,
+  fieldAt, cellsUnderTool, fmtMoney, sampleRoad,
 } from '/shared/config.js';
 import * as Mdl from './models.js';
-import { buildWorld, buildEnv, buildScenery, FieldView, ROAD, cows } from './world.js';
+import { buildWorld, buildEnv, buildScenery, FieldView, cows } from './world.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
@@ -27,6 +27,13 @@ async function loadRooms() {
   } catch { ul.replaceChildren(el('li', 'Raumliste nicht verfügbar', 'muted')); }
 }
 loadRooms();
+const joinParam = new URLSearchParams(location.search).get('join');
+if (joinParam && /^[A-Za-z0-9]{6}$/.test(joinParam)) {
+  $('code').value = joinParam.toUpperCase();
+  $('lobbyErr').textContent = '';
+  const hint = el('p', `Einladung zum Hof ${joinParam.toUpperCase()} – Namen eingeben und „Beitreten“ drücken.`, 'invite'); $('lobby').insertBefore(hint, $('lobby').children[2]);
+  setTimeout(() => $('name').focus(), 50);
+}
 const lobbyErr = (m) => { $('lobbyErr').textContent = m || ''; };
 $('createBtn').onclick = () => {
   lobbyErr();
@@ -82,14 +89,17 @@ function applyState(st) {
 }
 
 function makeVehicleObj(type) {
-  switch (type) {
-    case 'tractor_m': return Mdl.tractor(VDEF.tractor_m.color, 1);
-    case 'tractor_c': return Mdl.tractor(VDEF.tractor_c.color, 0.84);
+  const def = VDEF[type];
+  let o;
+  switch (def.kind) {
+    case 'tractor': return Mdl.tractor(def.color, def.scale);
     case 'combine': return Mdl.combine();
-    case 'plough': return Mdl.plough();
-    case 'drill': return Mdl.drill();
-    case 'trailer': return Mdl.trailer();
+    case 'plough': o = Mdl.plough(); break;
+    case 'drill': o = Mdl.drill(); break;
+    case 'trailer': o = Mdl.trailer(); break;
   }
+  if (def.scale) o.scale.set(...def.scale);
+  return o;
 }
 function upsertVehicle(s, snapPose) {
   let v = vehicles.get(s.id);
@@ -101,7 +111,7 @@ function upsertVehicle(s, snapPose) {
   if (!mine || snapPose) { v.tx = s.x; v.tz = s.z; v.trot = s.rot; if (snapPose) { v.x = s.x; v.z = s.z; v.rot = s.rot; } }
   if (v.type === 'combine' && s.grain < v.lastGrain - 1) v.pipeT = 3;
   v.lastGrain = s.grain;
-  Object.assign(v, { fuel: s.fuel, fill: s.fill, grain: s.grain, attached: s.attached, attachedTo: s.attachedTo, lowered: s.lowered, driver: s.driver, tip: s.tip });
+  Object.assign(v, { owner: s.owner, fuel: s.fuel, fill: s.fill, grain: s.grain, attached: s.attached, attachedTo: s.attachedTo, lowered: s.lowered, driver: s.driver, tip: s.tip });
   return v;
 }
 
@@ -120,9 +130,9 @@ sock.on('snap', (d) => {
   for (const [id, o] of others) if (!seen.has(id)) { scene.remove(o.obj); others.delete(id); }
 });
 sock.on('left', (d) => { const o = others.get(d.id); if (o) { scene.remove(o.obj); others.delete(d.id); } });
-sock.on('field', (d) => fields.get(d.fid)?.setAll(d.cells, d.owner));
+sock.on('field', (d) => { fields.get(d.fid)?.setAll(d.cells, d.owner); if (shopOpen()) renderShop(); });
 sock.on('cells', (d) => fields.get(d.fid)?.setCells(d.idx, d.s));
-sock.on('econ', (d) => { econ = d; renderEcon(); });
+sock.on('econ', (d) => { econ = d; renderEcon(); if (shopOpen()) renderShop(); });
 sock.on('toast', (d) => toast(d.msg));
 sock.on('chat', (d) => { const line = el('div'); line.append(el('b', d.from + ': '), el('span', d.text)); $('chatLog').append(line); while ($('chatLog').children.length > 8) $('chatLog').firstChild.remove(); setTimeout(() => line.remove(), 60000); });
 sock.on('force', (d) => {
@@ -158,6 +168,9 @@ function setupInput() {
     else if (k === 'g') deposit();
     else if (k === 'h') $('help').classList.toggle('hidden');
     else if (k === 'm') $('bigmap').classList.toggle('hidden');
+    else if (k === 'l') toggleShop();
+    else if (k === 'i') toggleInvite();
+    else if (k === 'escape') { $('shop').classList.add('hidden'); $('invite').classList.add('hidden'); }
     else if (k === 't' || k === 'enter') { e.preventDefault(); chatOpen = true; $('chatIn').classList.remove('hidden'); $('chatIn').focus(); }
   });
   addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
@@ -168,13 +181,17 @@ function setupInput() {
   cv.addEventListener('pointermove', (e) => { if (!cam.drag) return; cam.yaw -= e.movementX * 0.005; cam.pitch = Math.min(1.3, Math.max(0.05, cam.pitch + e.movementY * 0.004)); cam.lastDrag = performance.now(); });
   cv.addEventListener('wheel', (e) => { cam.dist = Math.min(70, Math.max(3, cam.dist * (e.deltaY > 0 ? 1.1 : 0.9))); }, { passive: true });
   $('bigmap').onclick = () => $('bigmap').classList.add('hidden');
+  $('shopBtn').onclick = toggleShop; $('inviteBtn').onclick = toggleInvite;
+  $('shopClose').onclick = () => $('shop').classList.add('hidden'); $('inviteClose').onclick = () => $('invite').classList.add('hidden');
+  $('copyLink').onclick = async () => { try { await navigator.clipboard.writeText(inviteLink()); toast('Einladungslink kopiert'); } catch { $('inviteLink').select(); toast('Mit Cmd/Strg+C kopieren'); } };
+  for (const t of document.querySelectorAll('#shop [data-tab]')) t.onclick = () => { shopTab = t.dataset.tab; renderShop(); };
 }
 function closeChat() { chatOpen = false; $('chatIn').value = ''; $('chatIn').blur(); $('chatIn').classList.add('hidden'); }
 
 function nearestEnterable() {
   let best = null, bd = 1e9;
   for (const v of vehicles.values()) {
-    if (!['tractor', 'combine'].includes(v.def.kind) || v.driver) continue;
+    if (!['tractor', 'combine'].includes(v.def.kind) || v.driver || (v.owner !== 'hof' && v.owner !== me.id)) continue;
     const d = Math.hypot(v.x - me.x, v.z - me.z); const lim = v.def.kind === 'combine' ? 6 : 4.5;
     if (d < lim && d < bd) { bd = d; best = v; }
   }
@@ -207,7 +224,7 @@ function deposit() {
 // ---------------------------------------------------------------- Simulation
 const fwd = (r) => ({ x: Math.sin(r), z: Math.cos(r) });
 function collides(x, z, rad) {
-  if (Math.abs(x) > 600 || Math.abs(z) > 600) return true;
+  if (Math.abs(x) > WORLD_BOUND || Math.abs(z) > WORLD_BOUND) return true;
   for (const b of BLOCKERS) { const cx = Math.max(b.x - b.hw, Math.min(x, b.x + b.hw)), cz = Math.max(b.z - b.hd, Math.min(z, b.z + b.hd)); if (Math.hypot(x - cx, z - cz) < rad) return true; }
   return false;
 }
@@ -300,8 +317,8 @@ function animateVehicles(dt) {
     for (const w of ud.steerWheels || []) w.rotation.y = (ud.steerInvert ? -1 : 1) * v.steer;
     if (ud.steeringWheel) ud.steeringWheel.rotation.z = -v.steer * 3;
     if (ud.body && ud.workY !== undefined) { const ty = v.lowered ? ud.workY : (v.attachedTo ? ud.raiseY : 0); ud.body.position.y += (ty - ud.body.position.y) * Math.min(1, dt * 4); }
-    if (ud.fill) { const fr = Math.max(0.02, (v.fill || 0) / VDEF.drill.seedCap); ud.fill.scale.y = 1; ud.fill.position.y = 0.85 + fr * 0.85; }
-    if (ud.load) { const fr = (v.grain || 0) / VDEF.trailer.cap; ud.load.visible = fr > 0.002; ud.load.scale.y = Math.max(0.02, fr); ud.load.position.y = 0.1 + fr * 0.6; }
+    if (ud.fill) { const fr = Math.max(0.02, (v.fill || 0) / v.def.seedCap); ud.fill.scale.y = 1; ud.fill.position.y = 0.85 + fr * 0.85; }
+    if (ud.load) { const fr = (v.grain || 0) / v.def.cap; ud.load.visible = fr > 0.002; ud.load.scale.y = Math.max(0.02, fr); ud.load.position.y = 0.1 + fr * 0.6; }
     if (ud.tip) { const target = v.tip > 0 ? -0.55 : 0; ud.tip.rotation.x += (target - ud.tip.rotation.x) * Math.min(1, dt * 2); ud.gate.rotation.x = ud.tip.rotation.x < -0.2 ? 0.9 : 0; }
     if (ud.header) { const ty = v.lowered ? 0.45 : 1.0; ud.header.position.y += (ty - ud.header.position.y) * Math.min(1, dt * 3); if (v.lowered) ud.reel.rotation.x -= dt * 3; }
     if (ud.pipe) { v.pipeT = Math.max(0, v.pipeT - dt); const ty = v.pipeT > 0 ? -Math.PI / 2 : 0; ud.pipe.rotation.y += (ty - ud.pipe.rotation.y) * Math.min(1, dt * 3); }
@@ -338,6 +355,7 @@ function updateCamera(dt) {
 }
 
 // ---------------------------------------------------------------- HUD
+const shopOpen = () => !$('shop').classList.contains('hidden');
 function renderEcon() {
   $('hofMoney').textContent = fmtMoney(econ.hofMoney);
   const mine = econ.players.find((p) => p.id === me.id); $('myMoney').textContent = fmtMoney(mine?.money ?? 0);
@@ -357,7 +375,7 @@ function updateHud(dt) {
   const vb = $('vehicleBox');
   if (me.vid) {
     const v = vehicles.get(me.vid), a = v.attached && vehicles.get(v.attached);
-    vb.classList.remove('hidden'); vb.replaceChildren(el('b', v.def.name), el('div', Math.abs(Math.round(drive.speed * 3.6)) + ' km/h', 'big'));
+    vb.classList.remove('hidden'); vb.replaceChildren(el('b', v.def.name), el('div', v.owner === 'hof' ? 'Hof-Fahrzeug' : 'Privat', 'muted'), el('div', Math.abs(Math.round(drive.speed * 3.6)) + ' km/h', 'big'));
     vb.append(el('div', `Diesel ${Math.round(v.fuel)} / ${v.def.fuelCap} l`), bar(v.fuel / v.def.fuelCap, 'fuel'));
     if (v.def.kind === 'combine') vb.append(el('div', `Korntank ${Math.round(v.grain)} / ${v.def.tankCap} kg · Schneidwerk ${v.lowered ? 'EIN' : 'aus'}`), bar(v.grain / v.def.tankCap));
     if (a) {
@@ -394,7 +412,7 @@ function updateHud(dt) {
   }
   $('prompt').textContent = hints.join('   ·   ');
   drawMap($('minimap'), me.x, me.z, 260);
-  if (!$('bigmap').classList.contains('hidden')) drawMap($('bigmapC'), 40, -20, 1100);
+  if (!$('bigmap').classList.contains('hidden')) drawMap($('bigmapC'), 0, 0, 2300);
 }
 
 const ownerColor = (o) => (o === 'hof' ? '#4fa3ff' : o === me.id ? '#7be05a' : o ? '#ff9b3d' : '#ffffff');
@@ -403,7 +421,7 @@ function drawMap(cv, cx, cz, span) {
   const x = cv.getContext('2d'), W = cv.width, k = W / span;
   const P = (wx, wz) => [W / 2 + (wx - cx) * k, W / 2 + (wz - cz) * k];
   x.fillStyle = '#4b6b33'; x.fillRect(0, 0, W, W);
-  x.strokeStyle = '#3d3f42'; x.lineWidth = Math.max(2, 6.5 * k); x.beginPath(); ROAD.forEach(([a, b], i) => { const [px, py] = P(a, b); i ? x.lineTo(px, py) : x.moveTo(px, py); }); x.stroke();
+  for (const r of ROADS) { x.strokeStyle = r.gravel ? '#9b8c6c' : '#3d3f42'; x.lineWidth = Math.max(r.gravel ? 1.5 : 2.5, r.w * k); x.lineJoin = 'round'; x.beginPath(); sampleRoad(r, 3).forEach(([a, b], i) => { const [px, py] = P(a, b); i ? x.lineTo(px, py) : x.moveTo(px, py); }); x.stroke(); }
   for (const f of FIELDS) {
     const fv = fields.get(f.id), st = fv.stats(); let best = 0; st.forEach((c, i) => { if (c > st[best]) best = i; });
     x.save(); const [px, py] = P(f.x, f.z); x.translate(px, py); x.rotate(f.rot);
@@ -411,11 +429,52 @@ function drawMap(cv, cx, cz, span) {
     x.strokeStyle = ownerColor(fv.owner); x.lineWidth = 2; if (!fv.owner) x.setLineDash([4, 3]); x.strokeRect(-f.w / 2 * k, -f.d / 2 * k, f.w * k, f.d * k); x.setLineDash([]);
     x.fillStyle = '#fff'; x.font = `bold ${Math.max(10, 14 * W / 900 * 2)}px system-ui`; x.textAlign = 'center'; x.fillText(String(f.id), 0, 5); x.restore();
   }
-  for (const z of Object.values(ZONES)) { const [px, py] = P(z.x, z.z); x.fillStyle = '#ffd24a'; x.beginPath(); x.arc(px, py, 4, 0, 7); x.fill(); }
+  for (const [key, z] of Object.entries(ZONES)) { const [px, py] = P(z.x, z.z); x.fillStyle = key === 'dealer' ? '#c98bff' : key === 'grainSell' ? '#ffd24a' : '#5ad1ff'; x.beginPath(); x.arc(px, py, 5, 0, 7); x.fill(); if (W > 400) { x.fillStyle = '#fff'; x.font = 'bold 13px system-ui'; x.textAlign = 'left'; x.fillText(z.name, px + 8, py + 4); } }
   for (const v of vehicles.values()) { const [px, py] = P(v.x, v.z); x.fillStyle = v.def.kind === 'combine' ? '#c4e04a' : ['tractor'].includes(v.def.kind) ? '#e8e8e8' : '#999'; x.fillRect(px - 2.5, py - 2.5, 5, 5); }
   for (const o of others.values()) { const [px, py] = P(o.x, o.z); x.fillStyle = '#ff7b5a'; x.beginPath(); x.arc(px, py, 4, 0, 7); x.fill(); }
   const [mx, my] = P(me.x, me.z); x.fillStyle = '#fff'; x.save(); x.translate(mx, my); x.rotate(-(me.vid ? vehicles.get(me.vid).rot : me.rot) + Math.PI);
   x.beginPath(); x.moveTo(0, -7); x.lineTo(5, 5); x.lineTo(-5, 5); x.closePath(); x.fill(); x.restore();
+}
+
+// ---------------------------------------------------------------- Einladen & Händler
+const inviteLink = () => `${location.origin}/?join=${roomCode}`;
+function toggleInvite() {
+  const p = $('invite'); p.classList.toggle('hidden'); $('shop').classList.add('hidden');
+  $('inviteCode').textContent = roomCode; $('inviteLink').value = inviteLink();
+}
+let shopTab = 'vehicles';
+function toggleShop() { $('shop').classList.toggle('hidden'); $('invite').classList.add('hidden'); renderShop(); }
+function renderShop() {
+  const list = $('shopList'); list.replaceChildren();
+  for (const t of document.querySelectorAll('#shop [data-tab]')) t.classList.toggle('active', t.dataset.tab === shopTab);
+  const mine = econ.players.find((p) => p.id === me.id)?.money ?? 0;
+  const buyRow = (title, info, price, onMe, onHof) => {
+    const row = el('div', null, 'shopRow');
+    const txt = el('div'); txt.append(el('b', title), el('div', info, 'muted'));
+    const btns = el('div', null, 'btnrow'); btns.append(el('span', fmtMoney(price), 'price'));
+    const b1 = el('button', 'Privat'); b1.disabled = mine < price; b1.onclick = onMe;
+    const b2 = el('button', 'Hofkasse', 'secondary'); b2.disabled = econ.hofMoney < price; b2.onclick = onHof;
+    btns.append(b1, b2); row.append(txt, btns); list.append(row);
+  };
+  if (shopTab === 'vehicles') {
+    for (const [type, d] of Object.entries(VDEF)) {
+      const info = d.kind === 'tractor' ? `${d.power} PS · ${d.fuelCap} l Tank · max. ${Math.round(d.maxSpeed * 3.6)} km/h`
+        : d.kind === 'combine' ? `${d.workWidth} m Schneidwerk · ${d.tankCap / 1000} t Korntank`
+        : d.kind === 'trailer' ? `${d.cap / 1000} t Nutzlast`
+        : `${String(d.workWidth).replace(".", ",")} m Arbeitsbreite · braucht ${d.minPower} PS${d.seedCap ? ` · ${d.seedCap} kg Saatgut` : ''}`;
+      const buy = (from) => () => { if (confirm(`${d.name} für ${fmtMoney(d.price)} ${from === 'hof' ? 'aus der Hofkasse' : 'privat'} kaufen?`)) sock.emit('buyVehicle', { type, from }); };
+      buyRow(d.name, info, d.price, buy('me'), buy('hof'));
+    }
+    list.append(el('p', 'Gekaufte Fahrzeuge stehen bei Landtechnik Hinterberger (lila Punkt auf der Karte) zur Abholung. Private Fahrzeuge kann nur der Besitzer fahren.', 'muted'));
+  } else {
+    const free = FIELDS.filter((f) => !fields.get(f.id).owner);
+    if (!free.length) list.append(el('p', 'Alle Felder sind verkauft.', 'muted'));
+    for (const f of free) {
+      const price = Math.round(f.w * f.d * PRICES.landPerM2), st = fields.get(f.id).stats(); let best = 0; st.forEach((c, i) => { if (c > st[best]) best = i; });
+      const buy = (from) => () => { if (confirm(`Feld ${f.id} (${(f.w * f.d / 10000).toLocaleString('de-AT', { maximumFractionDigits: 2 })} ha) für ${fmtMoney(price)} ${from === 'hof' ? 'aus der Hofkasse' : 'privat'} kaufen?`)) sock.emit('buyField', { fid: f.id, from }); };
+      buyRow(`Feld ${f.id}`, `${(f.w * f.d / 10000).toLocaleString('de-AT', { maximumFractionDigits: 2 })} ha · ${STATE_NAMES[best]}`, price, buy('me'), buy('hof'));
+    }
+  }
 }
 
 // ---------------------------------------------------------------- Loop
@@ -433,6 +492,7 @@ function loop(now) {
   }
   for (const [i, c] of cows.entries()) c.userData.head.rotation.x = 0.35 + Math.sin(now / 900 + i) * 0.3;
   updateSky(); updateCamera(dt); updateHud(dt);
+  for (const fv of fields.values()) fv.crop.visible = Math.hypot(camera.position.x - fv.def.x, camera.position.z - fv.def.z) < 380 + Math.max(fv.def.w, fv.def.d) / 2;
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }

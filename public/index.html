@@ -39,6 +39,20 @@
     <span>Privat: <b id="myMoney">0 €</b></span>
     <span>Weizen: <b id="price">–</b></span>
     <span>Raum: <b id="roomCode"></b></span>
+    <button id="inviteBtn" class="small">Einladen (I)</button>
+    <button id="shopBtn" class="small">Händler (L)</button>
+  </div>
+  <div id="invite" class="panel hidden">
+    <h3>Freunde auf deinen Hof einladen</h3>
+    <p>Alle im Raum teilen sich den Hof: <b>Hofkasse, Hof-Felder und Hof-Fahrzeuge</b>. Private Felder und Fahrzeuge gehören nur dem Käufer.</p>
+    <label>Raumcode <span id="inviteCode" class="code"></span></label>
+    <label>Einladungslink <input id="inviteLink" readonly></label>
+    <div class="btnrow"><button id="copyLink">Link kopieren</button><button id="inviteClose" class="secondary">Schließen</button></div>
+  </div>
+  <div id="shop" class="panel hidden">
+    <div class="shopHead"><h3>Landtechnik Hinterberger &amp; Grundstücke</h3><button id="shopClose" class="secondary small">✕</button></div>
+    <div class="tabs"><button data-tab="vehicles" class="small">Fahrzeuge &amp; Geräte</button><button data-tab="fields" class="small">Felder kaufen</button></div>
+    <div id="shopList"></div>
   </div>
   <div id="players"></div>
   <div id="vehicleBox" class="hidden"></div>
@@ -59,9 +73,11 @@
       <tr><td>U</td><td>Mähdrescher: auf Anhänger überladen</td></tr>
       <tr><td>K</td><td>Anhänger in der Getreideannahme abkippen (verkaufen)</td></tr>
       <tr><td>R</td><td>An der Hof-Tankstelle tanken / Saatgut füllen</td></tr>
-      <tr><td>B</td><td>Feld kaufen (wenn du drauf stehst)</td></tr>
+      <tr><td>B</td><td>Feld kaufen, auf dem du stehst</td></tr>
       <tr><td>G</td><td>Geld in die Hofkasse einzahlen</td></tr>
       <tr><td>M</td><td>Große Karte</td></tr>
+      <tr><td>L</td><td>Händler: Fahrzeuge &amp; Felder kaufen</td></tr>
+      <tr><td>I</td><td>Freunde einladen</td></tr>
       <tr><td>T</td><td>Chat</td></tr>
       <tr><td>H</td><td>Hilfe ein/aus</td></tr>
     </table>

@@ -9,6 +9,13 @@ npm install
 npm start            # http://localhost:3000
 ```
 
+## Neu in 0.2
+- Größere Map (~2,3 × 2,3 km, 14 Felder, ~45 ha) mit weichen Spline-Straßen, Straßendorf mit Kirche, Kreuzung, Händler
+- `node tools/check-map.mjs` prüft, dass nichts auf Straßen steht und Felder sich nicht überlappen
+- Einladen-Button (I): Raumcode + Einladungslink `/?join=CODE`
+- Händler (L): Traktoren (90/145/310 PS), Mähdrescher, Pflüge, Drillmaschinen, Kipper kaufen – privat oder aus der Hofkasse; Felder von überall kaufen
+- Private Fahrzeuge kann nur der Besitzer fahren/ankoppeln; alte Spielstände werden automatisch auf die neue Map migriert
+
 ## Was drin ist (Vertical Slice laut Asset-Dokument, Abschnitt 15)
 - **Räume**: Raum erstellen/beitreten per 6-stelligem Code, öffentliche Raumliste, max. 8 Spieler
 - **Speichern**: Spielstand pro Raum (Felder, Geld, Fahrzeuge, Uhrzeit) alle 15 s. Spieler bekommen beim Wiederkommen ihr Konto zurück (Schlüssel im localStorage)
